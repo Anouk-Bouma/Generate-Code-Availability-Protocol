@@ -393,6 +393,27 @@ function q4Rows(rec) {
 const normSpace = s => String(s).trim().toLowerCase().replace(/\s+/g, ' ');
 const normUrl = s => String(s).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[\/#?\s]+$/, '');
 const normNum = s => String(s).replace(/\s+/g, '');
+// ITR result in one consistent form (copied from index.html): 12,000 = 12000
+// and .30 = 0.30, but 0.30 and 0.3 differ, because the number of decimals the
+// paper reports matters. Returns { value } or { error }.
+function normalizeItrValue(raw) {
+  let s = String(raw == null ? '' : raw)
+    .replace(/[\s   ]+/g, '')
+    .replace(/[−‒–—]/g, '-');
+  if (!s) return { value: '' };
+  if (/[<>≤≥~≈]/.test(s)) return { error: 'The result must be an exact number (e.g. 0.123, not >0.123).' };
+  let pct = '';
+  if (s.endsWith('%')) { pct = '%'; s = s.slice(0, -1); }
+  let sign = '';
+  if (/^[+-]/.test(s)) { sign = s[0] === '-' ? '-' : ''; s = s.slice(1); }
+  if (s.includes(',')) {
+    if (!/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return { error: 'Use a point (.) as the decimal separator, e.g. 0.30 instead of 0,30.' };
+    s = s.replace(/,/g, '');
+  }
+  const m = s.match(/^(\d*)(?:\.(\d+))?$/);
+  if (!m || (!m[1] && m[2] === undefined)) return { error: 'Enter one number as shown in the paper (e.g. 0.87, 12000 or 45%).' };
+  return { value: sign + (m[1] || '0') + (m[2] !== undefined ? '.' + m[2] : '') + pct };
+}
 const normRef = s => normSpace(s).replace(/\bfig(ure)?s?\.?\s*/g, 'figure').replace(/\btab(le)?s?\.?\s*/g, 'table').replace(/[\s.]+/g, '');
 
 const opts = list => list.map(([code, label]) => ({ code, label }));
@@ -445,7 +466,10 @@ const ITEMS = [
   { id: 'q_itr_supp', sec: '3', tag: 'ITR supp.', q: 'Did you identify a suitable ITR in the supplementary materials?', type: 'single',
     options: opts([['yes', 'Yes'], ['no', 'No']]),
     deps: ['q_itr_main'], applies: f => f.q_itr_main === 'no' },
+  // Values from older backups are put in the same consistent form; an entry
+  // that is not a valid number is kept as typed
   { id: 'itr_value', sec: '3', tag: 'ITR', q: 'Result (exact numerical value)', type: 'text', norm: normNum,
+    extract: rec => { const v = textVal(rec, 'itr_value'); return v == null ? null : (normalizeItrValue(v).value || v); },
     deps: ['q_itr_main', 'q_itr_supp'], applies: f => f.q_itr_main === 'yes' || f.q_itr_supp === 'yes', screenshots: true },
   { id: 'itr_page', sec: '3', tag: 'ITR', q: 'Page number (as printed on the page)', type: 'text', norm: s => normSpace(s).replace(/\s+/g, ''),
     deps: ['q_itr_main', 'q_itr_supp'], applies: f => f.q_itr_main === 'yes' || f.q_itr_supp === 'yes' },

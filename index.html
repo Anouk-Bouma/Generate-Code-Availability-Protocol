@@ -475,6 +475,9 @@ input.req-error, select.req-error { border-color: #e53e3e !important; background
   transition: border-color 0.15s;
   resize: vertical; min-height: 38px;
 }
+.field-msg { font-size: 8pt; color: var(--ink-muted); margin-top: 4px; }
+.field-msg:empty { display: none; }
+.field-msg.error { color: #c53030; font-weight: 600; }
 .q-input:focus { outline: none; border-color: var(--accent-mid); box-shadow: 0 0 0 3px rgba(46,117,182,0.1); }
 
 /* select */
@@ -1168,6 +1171,44 @@ function clearHiddenAnswers(form) {
   }
 }
 
+// ITR result as one consistent number: exactly the digits the paper shows,
+// including its number of decimals (0.30 stays 0.30 and differs from 0.3),
+// without thousands separators or spaces, with a 0 before the decimal point
+// and a plain minus sign. Percentages keep their % sign. A comma only counts
+// as a thousands separator (12,000); anything else with a comma is an error,
+// so a decimal comma (0,30) is never misread. Returns { value } or { error }.
+// (Same function in reconcile.html.)
+function normalizeItrValue(raw) {
+  let s = String(raw == null ? '' : raw)
+    .replace(/[\s   ]+/g, '')
+    .replace(/[−‒–—]/g, '-');
+  if (!s) return { value: '' };
+  if (/[<>≤≥~≈]/.test(s)) return { error: 'The result must be an exact number (e.g. 0.123, not >0.123).' };
+  let pct = '';
+  if (s.endsWith('%')) { pct = '%'; s = s.slice(0, -1); }
+  let sign = '';
+  if (/^[+-]/.test(s)) { sign = s[0] === '-' ? '-' : ''; s = s.slice(1); }
+  if (s.includes(',')) {
+    if (!/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return { error: 'Use a point (.) as the decimal separator, e.g. 0.30 instead of 0,30.' };
+    s = s.replace(/,/g, '');
+  }
+  const m = s.match(/^(\d*)(?:\.(\d+))?$/);
+  if (!m || (!m[1] && m[2] === undefined)) return { error: 'Enter one number as shown in the paper (e.g. 0.87, 12000 or 45%).' };
+  return { value: sign + (m[1] || '0') + (m[2] !== undefined ? '.' + m[2] : '') + pct };
+}
+
+// Feedback under the ITR result field; on leaving the field (tidy = true) a
+// valid entry is rewritten in its consistent form, e.g. .30 → 0.30.
+function checkItrValue(el, tidy) {
+  const msg = document.getElementById('itr_value_msg');
+  const r = normalizeItrValue(el.value);
+  if (tidy && r.value && r.value !== el.value) el.value = r.value;
+  el.classList.toggle('req-error', !!r.error);
+  if (!msg) return;
+  msg.textContent = r.error || (r.value && r.value !== el.value ? `Will be recorded as: ${r.value}` : '');
+  msg.className = 'field-msg' + (r.error ? ' error' : '');
+}
+
 function collectAndSave() {
   if (!activePaperId) return;
   const form = document.getElementById('form-body');
@@ -1178,6 +1219,12 @@ function collectAndSave() {
     if (el.type === 'checkbox') cbGroups.add(el.dataset.group);
     else data[el.dataset.key] = inVisibleSection(el) ? el.value : null;
   });
+  // ITR result is saved in its consistent form (an invalid entry as typed;
+  // the form then counts as incomplete until the coder fixes it)
+  if (data.itr_value) {
+    const r = normalizeItrValue(data.itr_value);
+    if (r.value) data.itr_value = r.value;
+  }
   // Checkbox groups: null on every option until one is selected, so "not yet
   // answered" is distinguishable from "this option wasn't the one selected".
   cbGroups.forEach(group => {
@@ -1493,6 +1540,7 @@ function isFormComplete() {
     const sec3b = document.getElementById('sec3b_block');
     if (sec3b && sec3b.classList.contains('visible')) {
       if (!inputOk('itr_value')) return false;
+      if (normalizeItrValue(document.querySelector('[data-key="itr_value"]').value).error) return false;
       if (!inputOk('itr_page')) return false;
       if (!inputOk('itr_table_num')) return false;
     }
@@ -1576,6 +1624,10 @@ function validateForm() {
     const sec3b = document.getElementById('sec3b_block');
     if (sec3b && sec3b.classList.contains('visible')) {
       requireInput('itr_value');
+      const itrEl = document.querySelector('[data-key="itr_value"]');
+      if (itrEl.value.trim() && normalizeItrValue(itrEl.value).error) {
+        itrEl.classList.add('req-error'); errors.push('itr_value'); addLabel(itrEl);
+      }
       requireInput('itr_page');
       requireInput('itr_table_num');
     }
@@ -2167,7 +2219,8 @@ function buildForm(paperId) {
           `<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
             <div>
               <label style="font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Result (exact numerical value)</label>
-              <input type="text" class="q-input" data-key="itr_value" placeholder="e.g. 12000 or 0.87" oninput="triggerSave()" style="width:100%">
+              <input type="text" class="q-input" data-key="itr_value" placeholder="e.g. 12000 or 0.87" oninput="checkItrValue(this); triggerSave()" onblur="checkItrValue(this, true); triggerSave()" style="width:100%">
+              <div class="field-msg" id="itr_value_msg"></div>
             </div>
             <div>
               <label style="font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Page number (as printed on the page)</label>
@@ -2223,6 +2276,7 @@ function buildForm(paperId) {
   // Restore saved values
   restoreForm(paperId);
   updateRouting();
+  checkItrValue(document.querySelector('[data-key="itr_value"]'));
   // Re-save already-answered papers once, so answers saved by an older
   // version to questions the routing hides are cleared (see clearHiddenAnswers)
   if (Object.keys(data).some(k => /^q\d/.test(k))) collectAndSave();
