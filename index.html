@@ -836,25 +836,12 @@ document.getElementById('login-coder-id').addEventListener('keydown', e => {
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
 // Backup — download JSON / restore from JSON
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
-// In Chrome and Edge the coder picks the folder to save the backup in, every
-// time; other browsers save to the Downloads folder as before.
+// The backup files are saved to the browser's Downloads folder.
 async function downloadBackup() {
   flushSave();
   const dateStr = new Date().toISOString().slice(0, 10);
   // Used in file names, so strip characters that aren't allowed there
   const coderStr = (activeCoderId || 'coder').replace(/[\\/:*?"<>|\s]+/g, '_');
-
-  // The folder picker must open straight from the click, before any await
-  let dir = null;
-  if (window.showDirectoryPicker) {
-    try {
-      dir = await window.showDirectoryPicker({ id: 'protocol-backup', mode: 'readwrite', startIn: 'documents' });
-    } catch (e) {
-      if (e.name === 'AbortError') alert('Backup not saved: no folder was selected.');
-      else alert(`Backup not saved: ${e.message}`);
-      return;
-    }
-  }
 
   // ── 1. JSON backup (no screenshots) ──────────────────────────────
   const records = papers.map(p => {
@@ -879,29 +866,14 @@ async function downloadBackup() {
     files.push({ name: `screenshots_${coderStr}_${dateStr}.zip`, blob: await zip.generateAsync({ type: 'blob' }) });
   }
 
-  if (!dir) {
-    files.forEach((f, i) => setTimeout(() => {
-      const url = URL.createObjectURL(f.blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = f.name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }, i * 300));
-    return;
-  }
-
-  try {
-    for (const f of files) {
-      const handle = await dir.getFileHandle(f.name, { create: true });
-      const writable = await handle.createWritable();
-      await writable.write(f.blob);
-      await writable.close();
-    }
-    alert(`Backup saved in the folder "${dir.name}":\n${files.map(f => f.name).join('\n')}`);
-  } catch (e) {
-    alert(`Backup not saved in "${dir.name}" (${e.message}). Please try again and choose another folder.`);
-  }
+  files.forEach((f, i) => setTimeout(() => {
+    const url = URL.createObjectURL(f.blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = f.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, i * 300));
 }
 
 function restoreFromBackup(input) {
