@@ -426,7 +426,9 @@ const ITEMS = [
     options: opts([['yes', 'Yes'], ['no', 'No'], ['paywall', 'Unable to access the journal website / supplements because of a paywall']]),
     deps: [], applies: () => true },
   { id: 'q3', sec: '1B', tag: 'Q2', q: 'Is a README or similar file provided with the code?', type: 'single',
-    options: opts([['yes', 'Yes'], ['no', 'No'], ['unsure', 'I am not sure']]),
+    // "I am not sure" (q3_unsure) was removed from the protocol; such older
+    // answers count as not answered, as in index.html
+    options: opts([['yes', 'Yes'], ['no', 'No']]),
     deps: ['q2'], applies: f => f.q2 === 'yes', context: [['q3_notes', 'Notes']] },
   { id: 'q4_source', sec: '1B', tag: 'Q3', q: 'Location of the code: source type(s)', type: 'multi',
     options: opts(Q4_SOURCES.map(s => [s, s])),
@@ -460,6 +462,13 @@ const ITEMS = [
                    ['restricted', 'Code is available with restricted access'],
                    ['other', 'Other']]),
     deps: ['q2'], applies: f => f.q2 === 'no', context: [['q8_notes', 'Notes on unavailability']] },
+  { id: 'q8_link', sec: '2B', tag: 'Q7a', q: 'Link(s) to the stated code location, as given in the paper', type: 'list', norm: normUrl,
+    extract: rec => {
+      const l = Object.keys(rec).map(k => k.match(/^q8_link_(\d+)$/)).filter(Boolean)
+        .sort((a, b) => a[1] - b[1]).map(m => textVal(rec, m[0])).filter(Boolean);
+      return l.length ? l : null;
+    },
+    deps: ['q8'], applies: f => (f.q8 || []).some(c => c === 'broken' || c === 'empty') },
   { id: 'q_itr_main', sec: '3', tag: 'ITR main', q: 'Did you identify a suitable ITR in the main paper?', type: 'single',
     options: opts([['yes', 'Yes'], ['no', 'No']]),
     deps: ['q5'], applies: f => ['ps', 'unsure'].includes(f.q5) },
