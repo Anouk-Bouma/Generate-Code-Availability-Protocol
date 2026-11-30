@@ -619,6 +619,7 @@ code { font-family: var(--mono); font-size: 8.5pt; background: #ededea; padding:
   transition: all 0.15s;
 }
 .login-upload-label:hover { border-color: var(--accent-mid); color: var(--accent); background: var(--accent-pale); }
+.loc-notes::placeholder { font-style: italic; }
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
@@ -1210,7 +1211,7 @@ function collectAndSave() {
   // (q3_unsure; such a paper then needs Q2 answered again)
   const saved = store[activePaperId] || {};
   Object.keys(saved).forEach(k => {
-    if (/^((q4_(source|link|notes)|q8_link)_\d+|q3_unsure)$/.test(k) && !(k in data)) delete saved[k];
+    if (/^(q[48]_(source|link|notes)_\d+|q3_unsure)$/.test(k) && !(k in data)) delete saved[k];
   });
   // screenshot stored separately
   saveData(activePaperId, data);
@@ -1359,7 +1360,8 @@ function updateSection1ADone(done) {
 // The green "Phase 1 complete" marker sits below the Comments & Observations
 // box, so coders see they can still add a note. It is shown once every
 // required question on the current route is answered (every route ends: code
-// question = paywall, 2B, sufficiency = insufficient or unable to open, ITR
+// question = paywall, 2B, sufficiency = insufficient, unsure or unable to
+// open, ITR
 // recorded, no ITR found), and the paper's tick in the sidebar (_complete)
 // always matches it. The paywall route has its own wording. (Keys lag one
 // behind the question numbers shown: q2_* is Q1, q5_* is Q4, etc.; see
@@ -1393,22 +1395,23 @@ function updateRouting() {
   toggleSection('sec2b_block', q2no);
 
   // Q6 shown (q7, languages) is asked whenever Section 2A is shown.
-  // Q4 shown (q5, sufficiency) → potentially sufficient / unsure: Section 3;
-  // unable to open: end; unambiguously insufficient: why insufficient, then end
-  const q5ps     = isChecked('q5_ps');
-  const q5unsure = isChecked('q5_unsure');
+  // Q4 shown (q5, sufficiency) → potentially sufficient: Section 3;
+  // unsure / unable to open: end; unambiguously insufficient: why
+  // insufficient, then end
   toggleSection('q7_block', q2yes);
-  toggleSection('sec3_block', q5ps || q5unsure);
+  toggleSection('sec3_block', isChecked('q5_ps'));
 
-  // Q — ITR in main paper → show 3C (no) or 3B (yes)
+  // Block ids lag the labels shown: sec3c_block is labelled Section 3B (ITR
+  // in supplement) and sec3b_block Section 3C (record the ITR).
+  // Q — ITR in main paper → no: ITR in supplement; yes: record the ITR
   const qItrMainYes = isChecked('q_itr_main_yes');
   const qItrMainNo  = isChecked('q_itr_main_no');
   toggleSection('sec3c_block', qItrMainNo);
 
-  // Q — ITR in supplementary → 3B (yes); "no" ends the protocol
+  // Q — ITR in supplementary → yes: record the ITR; "no" ends the protocol
   const qItrSuppYes = isChecked('q_itr_supp_yes');
 
-  // Section 3B shown if ITR found in either location
+  // Record the ITR if it was found in either location
   toggleSection('sec3b_block', qItrMainYes || qItrSuppYes);
 
   // Link to supplement only relevant if the ITR was found in the supplement
@@ -1509,6 +1512,7 @@ function isFormComplete() {
   if (!inputOk('q6_other_text')) return false;
   if (!groupOk('q7_langs')) return false;
   if (!groupOk('q8')) return false;
+  if (!inputOk('q8_source_0')) return false;
   if (!inputOk('q8_link_0')) return false;
   const sec3 = document.getElementById('sec3_block');
   if (sec3 && sec3.classList.contains('visible')) {
@@ -1590,6 +1594,7 @@ function validateForm() {
 
   // Q7 (why unavailable) and Q7a (stated code location), sec2b_block
   requireGroup('q8');
+  requireInput('q8_source_0');
   requireInput('q8_link_0');
 
   // Section 3
@@ -1678,7 +1683,12 @@ function buildForm(paperId) {
       </div>
     </div>
 
-    <!-- �?�? SECTION 1 �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�? -->
+    <!-- NOTE ON AI USE -->
+    ${instr('Note on AI use',
+      `<p>Throughout this protocol, AI use is <strong><u>not</u></strong> permitted. Please evaluate the answers to the questions in this protocol yourself. If you do not know an answer or have serious doubts, please indicate this in the dedicated notes boxes in the protocol. The restriction on AI use applies to <strong><u>all variables</u></strong> in this protocol.</p>`
+    )}
+
+    <!-- �?�? SECTION 1�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�? -->
     ${secHeader('Section 1', 'Find Code')}
 
     ${instr('Read instructions for Section 1',
@@ -1702,43 +1712,46 @@ function buildForm(paperId) {
     ${instr('Read instructions for Section 1A',
       `<p>By the end of Section 1A you should have... </p>
         <ul>
-          <li>...opened all locations where supplementary materials may be stored, so you are ready for the next section</li>
+          <li>...opened all <u>locations</u> where supplementary materials may be stored, so you are ready for the next section</li>
         </ul>
       <div class="callout info">
         <span class="callout-label">ℹ Note</span>
-        You do not need to open or evaluate the content of any materials at this stage. You DO need to follow any links or descriptions to locate where materials are hosted. Do not focus on code yet. We first aim to identify if ANY supplementary materials are shared (code or other types). Code included in the paper PDF itself (e.g., in an appendix) also counts.
+        Shared code included in the paper PDF itself also counts as supplementary material (e.g., analysis code/simulation scripts in an appendix); illustrative code snippets in the main text do not.
       </div>`
     )}
 
     ${instr('Step 1A.1) Evaluate links in the Links and Keywords Report',
-      `<p>For any link identified in the Links and Keywords Report, read the context and evaluate whether the link may lead to supplementary materials.</p>
-      <ol type="1">
-        <li>For any link that may lead to supplementary materials, click the link to check if materials are available at the linked location. (You do not have to open any materials yet.)</li>
+      `<ol type="1">
+        <li>For any link identified in the <em>Links and Keywords Report</em>, read the context and evaluate whether the link may lead to supplementary materials.</li>
+        <li>For any link that may lead to supplementary materials, click the link to check if materials are available at the linked location.</li>
       </ol>
       <div class="callout info">
         <span class="callout-label">ℹ Important Notes (read carefully)</span>
-        <p>If the paper links to the paper DOI and describes that supplementary materials are shared at the website of the journal, please follow this link and identify the shared supplements at the journal webpage. If these supplementary materials are behind a paywall and your institution does not provide access, select the third option for Q1: "I am unable to access the journal website or the supplementary materials shared there because of a paywall."</p>
+        <p>If the paper links to its DOI and describes that supplementary materials are shared at the journal website, please follow this link. If the supplementary materials are behind a paywall and your institution does not provide access, select the third option for Q1: "I am unable to access the journal website or the supplementary materials shared there because of a paywall."</p>
         <p>Links to OSF may not always work well at the first click. If you are redirected to the wrong OSF page (often the login page), please try clicking the link again.</p>
-        <p>Links in the Links and Keywords Report are extracted automatically from the PDF and are not always shown perfectly (e.g., a link may be cut off, contain extra characters or spaces, or be merged with surrounding text). If a link gives an error, check the link in the paper PDF before concluding that the materials are unavailable.</p>
+        <p>Links in the <em>Links and Keywords Report</em> are extracted automatically from the PDF and are not always shown perfectly (e.g., a link may be cut off, contain extra characters or spaces, or be merged with surrounding text). If a link gives an error, check the link in the paper PDF before concluding that materials are unavailable.</p>
       </div>`
     )}
 
-    ${instr('Step 1A.2) Evaluate keyword matches in the Links and Keywords Report and check the journal website',
-      `<p>Check the "Keyword Matches" section of the Links and Keywords Report to determine whether the paper contains any keywords indicating that supplementary materials were shared. Click the arrow next to a keyword to show where the keyword was found in the paper. Evaluate these instances as follows:</p>
+    ${instr('Step 1A.2) Evaluate keyword matches in the Links and Keywords Report',
+      `<p>Check the "Keyword Matches" section of the Links and Keywords Report to determine whether the paper contains any keywords indicating that supplementary materials were shared. Click the arrow next to each keyword to show the sentences in which it appears in the paper.</p>
       <ol type="1">
-        <li>Check if there is any keyword context in which the availability of supplementary materials is described. If so, use the description to locate these materials.</li>
-      </ol>
-      <p>If the stopping criterion is not reached:</p>
-      <ol type="1" start="2">
-        <li>Open the article on the journal website and check for any supplementary materials shared by the journal. If you cannot access the article page or its supplements because of a paywall (also not through your institution), answer Q1 with the third option ("I am unable to access the journal website or the supplementary materials shared there because of a paywall").</li>
+        <li>For all keywords and their sentences, check if the availability of supplementary materials is described. If so, use the description to locate these materials.</li>
       </ol>`
     )}
 
     ${instr('Step 1A.3) Manual check (only if stopping criterion is not reached)',
-      `<p>This step is only necessary if the stopping criterion has not been reached. Please take the following step to make sure that no supplementary materials were missed:</p>
+      `<p>This step is only necessary if the stopping criterion has not been reached. Please take the following steps to make sure that no supplementary materials were missed:</p>
       <ol type="1">
-        <li>Open the paper (either on the journal website or by opening the PDF in the Links and Keywords Report) and do an automatic search (<code>Ctrl+F</code> / <code>Cmd+F</code>) for the following keywords: <code>code</code>, <code>script</code>, <code>supplement</code>, <code>appendi</code>.</li>
-      </ol>`
+        <li>Open the article on the journal website and check for any supplementary materials shared by the journal.
+          <p style="margin-top:4px">If you cannot access the article page or its supplements because of a paywall (also not through your institution), answer Q1 with the third option ("I am unable to access the journal website or the supplementary materials shared there because of a paywall").</p>
+        </li>
+        <li>Open the paper (either on the journal website or by opening the PDF in the <em>Links and Keywords Report</em>) and do an automatic search (<code>Ctrl+F</code> / <code>Cmd+F</code>) for the following keywords: <code>code</code>, <code>script</code>, <code>supplement</code>, <code>appendi</code>.</li>
+      </ol>
+      <div class="callout info">
+        <span class="callout-label">ℹ Note</span>
+        This step means that, <em>unless you've reached the stopping criterion</em>, you must <u>always</u> check the journal website and search the PDF, even if you've already found some code elsewhere (e.g., on OSF).
+      </div>`
     )}
 
     <div class="cb-options sec-done" data-label="Section 1A">
@@ -1759,14 +1772,14 @@ function buildForm(paperId) {
            <li>...answered Q1 ("Is any code available?")</li>
            <li>...answered Q2 (README) and Q3 (location of the code), if code is available</li>
         </ul>
-        <p>In this step, we evaluate whether <u>any</u> code is available within the materials identified in the previous step. It is not necessary to evaluate the usefulness of the code yet. Even if you find code that is clearly insufficient or unrelated to the simulations in the paper, you should still indicate that code is available in Q1. The relevance of the code will be evaluated in a later step.</p>
+        <p>In this step, we evaluate whether <u>any</u> code is available within the materials identified in the previous step. It is not necessary to evaluate the usefulness of the code yet. Even if you find code that is clearly insufficient or unrelated to the simulations in the paper, you should still indicate that code is available in Q1.</p>
         <p>Answer Q1 if you worked through all steps below, or as soon as the stopping criterion is met.</p>`
       )}
 
       ${instr('Step 1B.1) Check for code files',
         `<p>Check whether the shared materials include code files (files with an extension that indicates code/syntax).</p>
         <p>Code may be shared in a code file but is sometimes also available as text in a <code>.docx</code>, <code>.txt</code>, <code>.pdf</code>, or other type of file. Code may also be shared as part of an appendix attached in the main paper pdf.</p>
-        <p>Common code file types include but are not limited to:</p>
+        <p>File types that may contain code include, but are not limited to:</p>
         <table>
           <thead><tr><th>Language</th><th>File type(s)</th></tr></thead>
           <tbody>
@@ -1786,43 +1799,38 @@ function buildForm(paperId) {
       )}
 
       ${instr('Step 1B.2) Check other materials for additional code',
-        `<p>Even if code files are available, inspect any other available materials to evaluate whether additional code might be available or linked within those files:</p>
-        <ol type="1">
-          <li>If a README or other instruction is available that outlines which files are available, you can use those directions to evaluate which files may contain code.</li>
-          <li>Open any file that may contain code to check if code is indeed available.</li>
-          <li>If no README or other instruction is available, please take the following steps (remember that the stopping criterion still applies):
-            <ul>
-              <li>Open any supplementary file and scroll through it to identify code.</li>
-              <li>Do an automatic search within any supplementary file for the keywords: <code>code</code>, <code>script</code>, <code>reproduce</code>.</li>
-            </ul>
-          </li>
-        </ol>`
+        `<p>Even if code files are available, inspect all other available materials to evaluate whether additional code might be available or linked within those files.</p>
+        <p>Take the following steps for every supplementary file (remember that the stopping criterion still applies):</p>
+        <ul>
+          <li>Open any supplementary file and scroll through it to identify code.</li>
+          <li>Do an automatic search within every supplementary file for the keywords: <code>code</code>, <code>script</code>, <code>reproduce</code>.</li>
+        </ul>`
       )}
 
       ${instr('How to choose your answer in Q1',
         `<div class="callout green">
           <span class="callout-label">✔ Yes</span>
-          Select this if any code is available and you are able to access it, even if the code seems insufficient or unrelated to the simulations (its relevance is evaluated in Q4). This includes code that is behind a paywall but that you can access through your institution.
+          Select this if any code is available and you can access it, <u>even if the code seems insufficient or unrelated to the simulations</u> (its relevance is evaluated in Q4). This includes code that is behind a paywall but that you can access through your institution.
         </div>
         <div class="callout warn">
           <span class="callout-label">✖ No</span>
           Select this if no code is shared, or if code is mentioned but cannot be accessed, for example because:
           <ul>
-            <li>the link is broken;</li>
-            <li>the repository is empty or contains no code;</li>
+            <li>the link is broken;
+              <ul>
+                <li>Go to the paper PDF and click the link in the PDF to make sure that the broken link is not a result of the automatic link extraction.</li>
+                <li>If the link is an OSF link, make sure to try it twice before deciding that it is broken.</li>
+              </ul>
+            </li>
+            <li>the repository or file is empty or contains no code;</li>
             <li>code is only available upon request;</li>
           </ul>
           <p style="margin-top:6px">You will indicate the reason in Q7.</p>
         </div>
         <div class="callout grey">
           <span class="callout-label">⊘ I am unable to access the journal website or the supplementary materials shared there because of a paywall</span>
-          Select this if one of the following applies, and you cannot get access through your institution either:
-          <ul>
-            <li>the stopping criterion has not been met, so you need to check the journal website for supplementary materials (Step 1A.2), but you cannot access the article page or its supplements because of a paywall;</li>
-            <li>the paper or the Links and Keywords Report indicates that supplementary materials are shared on the journal website, but you cannot access them (or some of them) because of a paywall.</li>
-          </ul>
-          <p style="margin-top:6px">(!) Please note that if the stopping criterion is not met, you need to select this option whenever a paywall prevents you from accessing the full paper or its supplements, even if you have already found code elsewhere (e.g., on OSF).</p>
-          <p style="margin-top:6px">If you select this option, the paper will be assessed by an additional coder. This option is <u>not</u> meant to record how many papers contain materials with open access: <u>if you can bypass the paywall through institutional access, please assess the paper</u>.</p>
+          If you select this option, the paper will be assessed by an additional coder. This option is not meant to record how many papers contain materials with open access: if you can bypass the paywall through institutional access, please assess the paper.
+          <p style="margin-top:6px"><strong>(!)</strong> Please note that <strong><em>if the stopping criterion is not met</em></strong>, you need to select this option whenever a paywall prevents you from accessing the full paper and its supplements, <strong><em>even if you have already found some code elsewhere</em></strong> (e.g., on OSF).</p>
         </div>`
       )}
 
@@ -1838,7 +1846,7 @@ function buildForm(paperId) {
       ${condSection('q3_block', `
         ${instr('How to identify a README file',
           `<p>In the next question, please indicate if a README or similar file was shared by the authors.</p>
-          <p>A README file is a plain-text or markdown document that explains what the project is, how it's structured, and how to use it. It typically covers things like installation/setup instructions, how to run the code, dependencies required, file/folder structure, authorship, licensing, and contact information. The README file is typically the first file to look at to make sense of the code that is available.</p>
+          <p>A README file is typically a plain-text or markdown document that explains what the project is, and how it's structured. It typically covers things like installation/setup instructions, how to run the code, dependencies required, file/folder structure, authorship, licensing, and contact information. The README file is typically the first file to look at to make sense of the code that is available.</p>
           <ul>
             <li>Typically, the file will be called README (or ReadMe/readme etc.).</li>
             <li>Usually placed in the root/top-level folder of a repository or dataset.</li>
@@ -1864,19 +1872,19 @@ function buildForm(paperId) {
         ${instr('How to choose your answer in Q2',
           `<div class="callout green">
             <span class="callout-label">✔ Yes</span>
-            Select this if the authors shared a README or a file that serves the same purpose. The file does not have to be in the top-level folder: a README somewhere else (e.g., in a subfolder) also counts.
-            <p style="margin-top:6px">A file is considered a README if it contains at least one of the following:</p>
+            Select this if the authors shared a README or a file that serves the same purpose. The file does not have to be in the top-level folder: a README somewhere else (e.g., in a subfolder) also counts. A README must be a separate, stand-alone file. Instructions for running the code that appear only as comments within the code, or as part of a larger supplementary document, do not count.
+            <p style="margin-top:6px">A file is considered a README if it contains <strong><u>at least one of the following</u></strong>:</p>
             <ul>
-              <li>instructions on how to run the simulation code (e.g., the order in which to run the scripts, the starting script, how to do a reduced test run, or how to run the code in parallel or on a computing cluster);</li>
-              <li>a description of the shared materials (e.g., the folder structure, the purpose of individual files, or the contents of output files or saved results);</li>
+              <li>instructions on how to run the code (e.g., the order in which to run the scripts, the starting script, how to do a reduced test run, or how to run the code in parallel or on a computing cluster);</li>
+              <li>a description of the shared code files (e.g., the folder structure, the purpose of individual files, or the contents of output files or saved results);</li>
               <li>information about the computational requirements (e.g., runtime, software or package dependencies and their versions, operating system, hardware, or the computational environment);</li>
-              <li>a description of the simulation study or its implementation that is intended to help make sense of the code (e.g., the general aims and design, data-generating mechanisms, conditions, number of repetitions, how random seeds are handled, or where settings can be changed);</li>
+              <li>a description of the study or its implementation that is intended to help make sense of the code (e.g., the general aims and design, data-generating mechanisms, conditions, number of repetitions, how random seeds are handled, or where settings can be changed);</li>
               <li>a description of how to reproduce the reported results (e.g., which script produces each result, table, or figure in the paper, or how to use saved or intermediate results without rerunning the full simulation).</li>
             </ul>
           </div>
           <div class="callout warn">
             <span class="callout-label">✖ No</span>
-            Select this if no file with the function of a README is available, for example:
+            Select this if no stand-alone file with the function of a README is available, for example:
             <ul>
               <li>only code files (and possibly data files) are shared, without a file that explains them;</li>
               <li>the code is only explained in comments inside the code files;</li>
@@ -1901,42 +1909,18 @@ function buildForm(paperId) {
 
       ${condSection('q4_block', `
         ${instr('How to determine code location and links',
-          `<p>Indicate whether the code is directly downloadable from the journal website or if the code can be found linked at another website (external repository). A supplement that is not directly downloadable on the journal website should be classified as being available on an external repository. If the code is printed in the article itself (e.g., in an appendix of the paper PDF), select "In article PDF". If the code was hard to find, you can add details in the Notes box to help locate it later (this may help resolving coder discrepancies later).</p>
+          `<p>Now that you have found code, you will record its location in Q3: where it is stored and a link to it.</p>
+          <p>Indicate whether the code is downloadable from the journal website, from an external repository (e.g., OSF, University-hosted repository, or personal website), or printed as an appendix in the article PDF. Code not hosted on the journal website counts as external repositories. If the code was hard to find, add details in the Notes box (this may help resolve coder discrepancies later).</p>
           <p>Please link to the location of the code as follows:</p>
           <ul>
-            <li><strong>If the code is in a repository:</strong> Link to the lowest-level folder that still contains all files needed to reproduce the simulations, including the README, all code, and any other required files (e.g., data or saved results). If the files are spread across multiple subfolders, link to the lowest-level folder that contains all of those subfolders. This may be the repository's main page if no lower-level folder contains them all.</li>
-            <li><strong>If the code is on the journal website:</strong> Link to the article page using the DOI link from the Links and Keywords Report. Copy and paste this link rather than using the link in your browser's address bar, as that link may be specific to your institution or lead to a paywall.</li>
+            <li><strong>If the code is in a repository:</strong> Link to the most specific folder that still contains everything needed to reproduce the simulations (README, code, data, etc.).</li>
+            <li><strong>If the code is on the journal website or in the article PDF:</strong> Link to the article page using the DOI link from the Links and Keywords Report. Copy and paste this link rather than using the link in your browser's address bar, as that link may be specific to your institution.</li>
           </ul>`
         )}
 
         ${qBlock('Q3', 'Location of the code',
           `<p style="font-size:9pt;color:var(--ink-muted);margin-bottom:10px;">If code is available in multiple locations, use the + button to add extra rows.</p>
-          <div id="q4-locations">
-            <div class="q4-row" style="margin-bottom:12px;">
-              <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;margin-bottom:6px;">
-                <div>
-                  <label style="font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Source type</label>
-                  <select class="q-select" data-key="q4_source_0" onchange="triggerSave()" style="width:100%">
-                    <option value="">— Select —</option>
-                    <option>Journal website</option>
-                    <option>External repository</option>
-                    <option>In article PDF</option>
-                  </select>
-                </div>
-                <div>
-                  <label style="font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Link to code</label>
-                  <input type="text" class="q-input" data-key="q4_link_0" placeholder="e.g. https://osf.io/xyz" oninput="triggerSave()" style="width:100%">
-                </div>
-                <div style="padding-bottom:1px;">
-                  <button onclick="addQ4Row()" style="padding:8px 12px;background:var(--accent-pale);border:1px solid var(--accent-light);border-radius:5px;color:var(--accent);font-size:12pt;font-weight:700;cursor:pointer;line-height:1;" title="Add another location">+</button>
-                </div>
-              </div>
-              <div>
-                <label style="font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Notes</label>
-                <textarea class="notes-area" data-key="q4_notes_0" placeholder="" oninput="triggerSave()" rows="2" style="width:100%;"></textarea>
-              </div>
-            </div>
-          </div>`
+          <div id="q4-locations">${locRowHTML('q4', 0)}</div>`
         )}
       `)}
     `)}
@@ -1957,7 +1941,6 @@ function buildForm(paperId) {
           <li>...answered Q5 (Why is the code unambiguously insufficient?), if you indicated in Q4 that the code is unambiguously insufficient</li>
           <li>...answered Q6 (In which programming language(s) is the simulation code written?)</li>
         </ul>
-        <p>In this section, we want to filter out papers for which the shared code is clearly not the code for <u>the simulation results reported</u> in the paper. We also want to know which programming language the simulation code is written in.</p>
         <div class="callout info">
           <span class="callout-label">ℹ Key question</span>
           Is the shared code the code that was (potentially) used to generate (part of) the results of the simulation(s) in the paper?
@@ -1965,11 +1948,10 @@ function buildForm(paperId) {
             <li>The goal is simply to assess whether simulation code was shared, not whether it works. If code is present and seems to belong to the simulations reported in the paper, mark it as potentially sufficient, even if you notice errors that might prevent it from running.</li>
             <li>If you notice that the shared code does not include the code used to generate the results of the simulation studies reported in the paper (even if it is simulation code), select "Unambiguously insufficient". See the steps below for guidance.</li>
           </ul>
-          <p style="margin-top:6px">This is meant as a quick sanity check: you should not check whether every condition or result in the paper is covered by the code.</p>
+          <p style="margin-top:6px">This is meant as a quick sanity check: you should not check whether every condition or result in the paper is covered by the code. <u>This should not take more than a few minutes</u>; you should not meticulously evaluate the code.</p>
         </div>
-        <p>Take the following steps. This should not take more than a few minutes; you should not meticulously evaluate the code.</p>
+        <p>Steps:</p>
         <ol type="1">
-          <li>If a README or similar instruction is available, read through it to familiarize yourself with the context of the shared files.</li>
           <li>Open any file containing code that you found in the previous steps that may be relevant to the simulations. Files can often be inspected in online viewers in the repository where they are shared, which is enough. If no online viewer is available or it does not work, download the files to inspect them.</li>
           <li>Choose your answer to Q4 using the guide "How to choose your answer in Q4" below.</li>
         </ol>`
@@ -1978,23 +1960,23 @@ function buildForm(paperId) {
       ${instr('How to choose your answer in Q4',
         `<div class="callout warn">
           <span class="callout-label">✖ Unambiguously insufficient</span>
-          Only select this if all the code is <u>clearly and unambiguously</u> not the code to generate the simulation results reported in the paper. You will indicate the reason in Q5. Examples:
+          Only select this if all the code is <u>clearly and unambiguously</u> not the code to generate the simulation results reported in the paper. Some examples (not exhaustive):
           <ul>
-            <li>Code for a package or to use a statistical method that is developed in the paper, but no code for applying the package to run the simulations in the paper.</li>
-            <li>Code for a completely different study or project.</li>
+            <li>Code for a package or to use a statistical method that is developed in the paper, but no code for applying the package or method to run the simulations in the paper.</li>
+            <li>Code for a different study or project.</li>
             <li>Simulation code that is clearly not the code to generate the results of the simulation studies reported in the paper (e.g., it simulates something unrelated to the simulations in the paper).</li>
-            <li>Code that exclusively relates to an empirical study in the same paper (e.g., processing survey data).</li>
-            <li>Example or dummy code that demonstrates the design of the simulations but that is in itself not the code for the simulations in the paper.</li>
+            <li>Code that exclusively relates to an application example or empirical example in the same paper, but which does not contain the code that produced any of the simulation results.</li>
+            <li>Example or dummy code that demonstrates the design of the simulations but that is not the code that produced any of the simulation results.</li>
           </ul>
         </div>
         <div class="callout green">
           <span class="callout-label">✔ Potentially sufficient (the default)</span>
-          Select this if the code was potentially used to generate (part of) the results of the simulations in the paper. Select it even if the code appears incomplete or you notice errors that might prevent (part of) the code from running. Examples:
+          Select this if the code was potentially used to generate (part of) the results of the simulations in the paper. Select it even if the code appears incomplete or you notice errors that might prevent (part of) the code from running. Some examples (not exhaustive):
           <ul>
-            <li>A script that is partially commented out or appears incomplete but still contains recognisable simulation logic that is potentially related to the simulations in the paper (data-generating functions, loops over conditions, specification of number of repetitions).</li>
-            <li>A collection of loosely organised files where at least one file plausibly contains simulation logic that is potentially related to the simulations in the paper, even if the overall organisation is unclear.</li>
-            <li>Code shared as text in a PDF or Word file rather than as a proper code file, but where the pasted code contains simulation logic that is potentially related to the simulations in the paper.</li>
-            <li>Code in a programming language you are unfamiliar with, in which you can still recognise simulation logic that is potentially related to the simulations in the paper.</li>
+            <li>A script that is partially commented out or appears incomplete but still contains recognisable simulation logic and was potentially used to conduct the simulations in the paper (data-generating functions, loops over conditions, specification of number of repetitions).</li>
+            <li>A collection of loosely organised files where at least one file plausibly contains simulation logic which was potentially used to conduct the simulations in the paper, even if the overall organisation is unclear.</li>
+            <li>Code shared as text in a PDF or Word file rather than as a proper code file, that still contains simulation logic and was potentially used to conduct the simulations in the paper.</li>
+            <li>Code in a programming language you are unfamiliar with, where the code appears to contain simulation logic and was potentially used to conduct the simulations in the paper.</li>
           </ul>
         </div>
         <div class="callout yellow">
@@ -2003,8 +1985,8 @@ function buildForm(paperId) {
         </div>
         <div class="callout grey">
           <span class="callout-label">⊘ Unable to open file(s)</span>
-          Select this if you cannot open a relevant file with code, even after downloading it (e.g., because no software is available to open its file type), and any code you could open was not enough to select "Potentially sufficient". In this case, indicate the programming language in Q6 (based on the file extension, or select "Unsure") and continue to the next paper. A third coder will review the code for this paper.
-          <p style="margin-top:6px">Select "potentially sufficient", if you can open some files that contain code that is in itself potentially sufficient to have produced the results reported for the simulations in the paper. Even if you are unable to open all code files.</p>
+          Select this if you cannot open a relevant file with code, even after downloading it (e.g., because no software is available to open its file type), and any code you could open was not enough to select "Potentially sufficient".
+          <p style="margin-top:6px">Select "potentially sufficient", if you can open <em>some</em> files that contain code that are potentially sufficient to have produced the results reported for the simulations in the paper. Even if you are unable to open <em>all</em> code files.</p>
         </div>`
       )}
 
@@ -2023,8 +2005,8 @@ function buildForm(paperId) {
             ${[
               ['q6_package',          'Code is a package but does not contain code to reproduce the simulation results reported in the paper'],
               ['q6_method',           'Code details how to implement a method but does not include code to reproduce the simulation results reported in the paper'],
-              ['q6_other_part',       'Code belongs to other part of the paper (e.g., empirical example)'],
-              ['q6_example',          'Code is example/dummy code but is not the code to computationally reproduce the simulation(s)'],
+              ['q6_other_part',       'Code belongs to another part of the paper (e.g., empirical example)'],
+              ['q6_example',         'Code is example/dummy code but is not the code to computationally reproduce the simulation(s)'],
               ['q6_different_study',  'Code belongs to a different study or project (e.g., shared by mistake)'],
               ['q6_other',            'Other'],
             ].map(([key, text]) => `
@@ -2087,8 +2069,8 @@ function buildForm(paperId) {
         `<div class="cb-options">
           ${[
             ['q8_not_mentioned',  'Code sharing is not mentioned in the paper'],
-            ['q8_broken',         'Paper states that code is shared, but the link to the code is broken (leads to an error page or website does not exist)'],
-            ['q8_empty',          'Paper states that code is shared, but the code is not available at the linked location (repository is empty or contains only files not related to code)'],
+            ['q8_broken',         'Paper states that code is shared, but the link to the location is broken (leads to an error page or website does not exist)'],
+            ['q8_empty',          'Paper states that code is shared, but the code is not available at the indicated location (repository is empty, contains only files not related to code, or the journal website does not contain the indicated supplementary materials)'],
             ['q8_request',        'Code is available upon request'],
             ['q8_restricted',     'Code is available with restricted access (you need permission before being able to access materials)'],
             ['q8_other',          'Other (please describe why code is not available in the notes box below)'],
@@ -2107,18 +2089,8 @@ function buildForm(paperId) {
 
       ${condSection('q7a_block', `
         ${qBlock('Q7a', 'Link to the stated code location',
-          `<p style="font-size:9pt;color:var(--ink-muted);margin-bottom:10px;">Provide the link where the paper states the code is shared, exactly as given in the paper (also if the link is broken). If the paper gives more than one link, use the + button to add extra rows.</p>
-          <div id="q7a-links">
-            <div class="q7a-row" style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;margin-bottom:8px;">
-              <div>
-                <label style="font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Link as given in the paper</label>
-                <input type="text" class="q-input" data-key="q8_link_0" placeholder="e.g. https://osf.io/xyz" oninput="triggerSave()" style="width:100%">
-              </div>
-              <div style="padding-bottom:1px;">
-                <button onclick="addQ7aRow()" style="padding:8px 12px;background:var(--accent-pale);border:1px solid var(--accent-light);border-radius:5px;color:var(--accent);font-size:12pt;font-weight:700;cursor:pointer;line-height:1;" title="Add another link">+</button>
-              </div>
-            </div>
-          </div>`
+          `<p style="font-size:9pt;color:var(--ink-muted);margin-bottom:10px;">Provide the link(s)/location where the paper states the code is shared, exactly as given in the paper (also if the link is broken). If the paper gives more than one link, use the + button to add extra rows.</p>
+          <div id="q7a-links">${locRowHTML('q8', 0)}</div>`
         )}
       `)}
 
@@ -2128,13 +2100,13 @@ function buildForm(paperId) {
 
     `)}
 
-    <!-- �?�? SECTION 3 (conditional on Q4 = potentially sufficient or unsure) �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�? -->
+    <!-- �?�? SECTION 3 (conditional on Q4 = potentially sufficient) �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�? -->
     ${condSection('sec3_block', `
       <hr class="section-divider">
       ${secHeader('Section 3', 'Identify Item To Reproduce (ITR)')}
 
       ${instr('Read instructions for Section 3',
-        `<p>In this section, you will identify an Item to Reproduce (ITR): the target for reproduction in the next phase of this project. Identifying the ITR at this stage allows us to exclude papers that do not contain a usable ITR, and to keep the selection process separate from the reproduction effort itself.</p>`
+        `<p>In this section, you will identify an <em>Item to Reproduce (ITR)</em>: the target for reproduction in the next phase of this project. Identifying the ITR at this stage allows us to exclude papers that do not contain a usable ITR, and to keep the selection process separate from the reproduction effort itself.</p>`
       )}
 
       ${secHeader('Section 3A', 'Identify ITR')}
@@ -2150,10 +2122,11 @@ function buildForm(paperId) {
         <div class="callout warn">
           <span class="callout-label">⬛ Results vs. Fixed Parameters</span>
           Make sure the result you select is an actual simulation result, not a fixed parameter. Simulation studies often report tables that contain fixed parameters (i.e., conditions) used in the study design. These are not results, so we do not aim to reproduce them. Fixed parameters sometimes also appear within results tables. Reading the title and notes of the table carefully can help you distinguish between the two.
+          <p style="margin-top:6px">Moreover, you should make sure that the result you select belongs to a simulation study rather than an empirical example. Real-data examples are often a part of papers that contain simulation studies. Reading the section headings can help identify which results belong to simulations, and which results belong to real-data examples.</p>
         </div>
         <div class="callout info">
           <span class="callout-label">ℹ Note</span>
-          The result must be an exact number (e.g. 0.123, not &gt;0.123). If a result is not an exact number, skip to the next result in the order described above. The result must be reported in a figure or table. In-text results do not qualify as an ITR. When recording the result, it is important to not include any punctuation in the number other than the decimal point (e.g., type 12,000 as 12000 and 1,234.56 as 1234.56). Do keep a minus sign for negative values. Record the 0 before the decimal even if the paper did not (report 0.25 instead of .25).
+          The result must be an exact number (e.g. 0.123, not &gt;0.123). If a result is not an exact number, skip to the next result in the order described above. The result must be reported in a figure or table. In-text results do not qualify as an ITR.
         </div>`
       )}
 
@@ -2166,12 +2139,12 @@ function buildForm(paperId) {
 
       ${condSection('sec3c_block', `
         <hr class="section-divider">
-        ${secHeader('Section 3C', 'No Numerical Result Found in Main Article')}
+        ${secHeader('Section 3B', 'No Numerical Result Found in Main Article')}
 
-        ${instr('Read instructions for Section 3C',
+        ${instr('Read instructions for Section 3B',
           `<p>If you could not find a suitable ITR in the main article, you may identify an ITR in the supplementary materials using the same criteria as described in Section 3A.</p>
           <ol>
-            <li>Check the Links and Keywords Report for any mentions of results in supplementary materials (keywords: <code>supplement</code>, <code>appendi</code>).</li>
+            <li>Check the <em>Links and Keywords Report</em> for any mentions of results in supplementary materials (keywords: <code>supplement</code>, <code>appendi</code>).</li>
             <li>If supplementary materials with results are available, try to identify an ITR using the same steps as in Section 3A. This means that also in the supplementary materials, you start with the last table or figure and work backwards.</li>
           </ol>
           <p><strong>Which supplemental file to use?</strong></p>
@@ -2196,9 +2169,9 @@ function buildForm(paperId) {
 
       ${condSection('sec3b_block', `
         <hr class="section-divider">
-        ${secHeader('Section 3B', 'Record the ITR')}
+        ${secHeader('Section 3C', 'Record the ITR')}
 
-        ${instr('Read instructions for Section 3B',
+        ${instr('Read instructions for Section 3C',
           `<ol>
             <li>Record all information about the numerical result in the fields below. For the page number, report the page number as printed on the page by the journal, not the position of the page in the PDF file (e.g., if the result is on the 3rd page of the PDF and that page is numbered 1247, report 1247). If no page number is printed on the page, report the page number of the PDF instead and mention this in the General notes.</li>
             <li>Take a screenshot that shows both the result and the caption of the table or figure. If the table or figure is too large to capture in full, include enough of it to allow easy identification later.</li>
@@ -2256,8 +2229,8 @@ function buildForm(paperId) {
     <textarea class="notes-area" data-key="general_notes" placeholder="Any additional notes…" oninput="triggerSave()" rows="5" style="margin-top:12px;width:100%;"></textarea>
 
     <!-- Shown once every required question on the coder's route is answered -->
-    ${condSection('end_paywall', completionMarker('Phase 1 complete for this paper (no access because of a journal paywall; the paper will be assessed by an additional coder) — move to the next paper.'))}
-    ${condSection('end_done', completionMarker('Phase 1 complete for this paper — move to the next paper.'))}
+    ${condSection('end_paywall', completionMarker('Phase 1 is complete for this paper (it will be assessed by an additional coder). Move to the next paper.'))}
+    ${condSection('end_done', completionMarker('Phase 1 is complete for this paper. Move to the next paper.'))}
 
     <button id="continue-btn" onclick="validateAndContinue()">Continue to next paper →</button>
     <div id="validation-msg"></div>
@@ -2280,16 +2253,15 @@ function buildForm(paperId) {
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
 function restoreForm(paperId) {
   const data = loadData(paperId);
-  // Recreate the extra Q4 location rows (the form is built with only row 0)
-  const maxRow = Math.max(0, ...Object.entries(data)
-    .filter(([, v]) => v !== null && v !== '')
-    .map(([k]) => k.match(/^q4_(source|link|notes)_(\d+)$/)).filter(Boolean).map(m => +m[2]));
-  for (let i = 1; i <= maxRow; i++) addQ4Row();
-  // …and the extra Q7a link rows (keys q8_link_N)
-  const maxLinkRow = Math.max(0, ...Object.entries(data)
-    .filter(([, v]) => v !== null && v !== '')
-    .map(([k]) => k.match(/^q8_link_(\d+)$/)).filter(Boolean).map(m => +m[1]));
-  for (let i = 1; i <= maxLinkRow; i++) addQ7aRow();
+  // Recreate the extra Q3 location rows (keys q4_*_N) and Q7a rows (keys
+  // q8_*_N); the form is built with only row 0 of each
+  ['q4', 'q8'].forEach(prefix => {
+    const re = new RegExp(`^${prefix}_(source|link|notes)_(\\d+)$`);
+    const maxRow = Math.max(0, ...Object.entries(data)
+      .filter(([, v]) => v !== null && v !== '')
+      .map(([k]) => k.match(re)).filter(Boolean).map(m => +m[2]));
+    for (let i = 1; i <= maxRow; i++) addLocRow(prefix);
+  });
   Object.entries(data).forEach(([key, val]) => {
     const el = document.querySelector(`[data-key="${key}"]`);
     if (!el) return;
@@ -2377,75 +2349,56 @@ function esc(val) {
 }
 
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
-// Dynamic Q4 location rows
+// Location rows: Q3 (keys q4_source/link/notes_N, in #q4-locations) and
+// Q7a (keys q8_source/link/notes_N, in #q7a-links) have the same fields
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
-function addQ4Row() {
-  const container = document.getElementById('q4-locations');
-  if (!container) return;
-  const idx = container.querySelectorAll('.q4-row').length;
-  const row = document.createElement('div');
-  row.className = 'q4-row';
-  row.style.cssText = 'margin-bottom:12px;';
-  row.innerHTML = `
-    <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;margin-bottom:6px;">
+const LOC_CONTAINER = { q4: 'q4-locations', q8: 'q7a-links' };
+const FIELD_LABEL = 'font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;';
+
+// Row 0 has the + button (add a row); later rows a − button (remove it)
+function locRowHTML(prefix, idx) {
+  const btn = idx === 0
+    ? `<button onclick="addLocRow('${prefix}')" style="padding:8px 12px;background:var(--accent-pale);border:1px solid var(--accent-light);border-radius:5px;color:var(--accent);font-size:12pt;font-weight:700;cursor:pointer;line-height:1;" title="Add another location">+</button>`
+    : `<button onclick="removeLocRow(this)" style="padding:8px 12px;background:#fce4d6;border:1px solid #e8a07a;border-radius:5px;color:var(--warn-dark);font-size:12pt;font-weight:700;cursor:pointer;line-height:1;" title="Remove this row">−</button>`;
+  return `
+    <div class="loc-row" style="margin-bottom:12px;">
+      <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;">
+        <div>
+          <label style="${FIELD_LABEL}">Source type</label>
+          <select class="q-select" data-key="${prefix}_source_${idx}" onchange="triggerSave()" style="width:100%">
+            <option value="">— Select —</option>
+            <option>Journal website</option>
+            <option>External repository</option>
+            <option>In article PDF</option>
+          </select>
+        </div>
+        <div>
+          <label style="${FIELD_LABEL}">Link to code</label>
+          <input type="text" class="q-input" data-key="${prefix}_link_${idx}" placeholder="e.g. https://osf.io/xyz" oninput="triggerSave()" style="width:100%">
+        </div>
+        <div style="padding-bottom:1px;">${btn}</div>
+      </div>
+      <div style="font-size:8pt;font-weight:600;color:var(--ink-muted);margin:4px 0 6px;">Link to code: As given in the paper, or the article/journal page if the code is hosted there.</div>
       <div>
-        <label style="font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Source type</label>
-        <select class="q-select" data-key="q4_source_${idx}" onchange="triggerSave()" style="width:100%">
-          <option value="">— Select —</option>
-          <option>Journal website</option>
-          <option>External repository</option>
-          <option>In article PDF</option>
-        </select>
+        <label style="${FIELD_LABEL}">Notes</label>
+        <textarea class="notes-area loc-notes" data-key="${prefix}_notes_${idx}" placeholder="Notes on location of the code." oninput="triggerSave()" rows="2" style="width:100%;"></textarea>
       </div>
-      <div>
-        <label style="font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Link to code</label>
-        <input type="text" class="q-input" data-key="q4_link_${idx}" placeholder="e.g. https://osf.io/xyz" oninput="triggerSave()" style="width:100%">
-      </div>
-      <div style="padding-bottom:1px;">
-        <button onclick="removeQ4Row(this)" style="padding:8px 12px;background:#fce4d6;border:1px solid #e8a07a;border-radius:5px;color:var(--warn-dark);font-size:12pt;font-weight:700;cursor:pointer;line-height:1;" title="Remove this row">−</button>
-      </div>
-    </div>
-    <div>
-      <label style="font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Notes</label>
-      <textarea class="notes-area" data-key="q4_notes_${idx}" placeholder="" oninput="triggerSave()" rows="2" style="width:100%;"></textarea>
     </div>`;
-  container.appendChild(row);
 }
 
-// Renumber the remaining rows so keys stay q4_*_0..n-1 without gaps or
+function addLocRow(prefix) {
+  const container = document.getElementById(LOC_CONTAINER[prefix]);
+  if (!container) return;
+  const idx = container.querySelectorAll('.loc-row').length;
+  container.insertAdjacentHTML('beforeend', locRowHTML(prefix, idx));
+}
+
+// Renumber the remaining rows so keys stay *_0..n-1 without gaps or
 // duplicates; collectAndSave then drops the keys of the removed row.
-function removeQ4Row(btn) {
-  btn.closest('.q4-row').remove();
-  document.querySelectorAll('#q4-locations .q4-row').forEach((row, i) => {
-    row.querySelectorAll('[data-key]').forEach(el => {
-      el.dataset.key = el.dataset.key.replace(/_\d+$/, '_' + i);
-    });
-  });
-  triggerSave();
-}
-
-// Q7a link rows (keys q8_link_N), same approach as the Q3 location rows
-function addQ7aRow() {
-  const container = document.getElementById('q7a-links');
-  if (!container) return;
-  const idx = container.querySelectorAll('.q7a-row').length;
-  const row = document.createElement('div');
-  row.className = 'q7a-row';
-  row.style.cssText = 'display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;margin-bottom:8px;';
-  row.innerHTML = `
-    <div>
-      <label style="font-size:8pt;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:4px;">Link as given in the paper</label>
-      <input type="text" class="q-input" data-key="q8_link_${idx}" placeholder="e.g. https://osf.io/xyz" oninput="triggerSave()" style="width:100%">
-    </div>
-    <div style="padding-bottom:1px;">
-      <button onclick="removeQ7aRow(this)" style="padding:8px 12px;background:#fce4d6;border:1px solid #e8a07a;border-radius:5px;color:var(--warn-dark);font-size:12pt;font-weight:700;cursor:pointer;line-height:1;" title="Remove this link">−</button>
-    </div>`;
-  container.appendChild(row);
-}
-
-function removeQ7aRow(btn) {
-  btn.closest('.q7a-row').remove();
-  document.querySelectorAll('#q7a-links .q7a-row').forEach((row, i) => {
+function removeLocRow(btn) {
+  const container = btn.closest('.loc-row').parentElement;
+  btn.closest('.loc-row').remove();
+  container.querySelectorAll('.loc-row').forEach((row, i) => {
     row.querySelectorAll('[data-key]').forEach(el => {
       el.dataset.key = el.dataset.key.replace(/_\d+$/, '_' + i);
     });

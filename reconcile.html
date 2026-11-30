@@ -383,13 +383,18 @@ function textVal(rec, key) {
   const v = rec[key];
   return v == null || String(v).trim() === '' ? null : String(v).trim();
 }
-function q4Rows(rec) {
+// Location rows: Q3 (keys q4_source/link/notes_N) and Q7a (keys
+// q8_source/link/notes_N; older backups only have q8_link_N)
+function locRows(rec, prefix) {
   const idx = new Set();
-  Object.keys(rec).forEach(k => { const m = k.match(/^q4_(source|link|notes)_(\d+)$/); if (m) idx.add(+m[2]); });
+  const re = new RegExp(`^${prefix}_(source|link|notes)_(\\d+)$`);
+  Object.keys(rec).forEach(k => { const m = k.match(re); if (m) idx.add(+m[2]); });
   return [...idx].sort((a, b) => a - b)
-    .map(i => ({ source: textVal(rec, `q4_source_${i}`), link: textVal(rec, `q4_link_${i}`), notes: textVal(rec, `q4_notes_${i}`) }))
+    .map(i => ({ source: textVal(rec, `${prefix}_source_${i}`), link: textVal(rec, `${prefix}_link_${i}`), notes: textVal(rec, `${prefix}_notes_${i}`) }))
     .filter(r => r.source || r.link || r.notes);
 }
+const q4Rows = rec => locRows(rec, 'q4');
+const q8Rows = rec => locRows(rec, 'q8');
 const normSpace = s => String(s).trim().toLowerCase().replace(/\s+/g, ' ');
 const normUrl = s => String(s).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[\/#?\s]+$/, '');
 const normNum = s => String(s).replace(/\s+/g, '');
@@ -433,7 +438,7 @@ const ITEMS = [
   { id: 'q4_source', sec: '1B', tag: 'Q3', q: 'Location of the code: source type(s)', type: 'multi',
     options: opts(Q4_SOURCES.map(s => [s, s])),
     extract: rec => { const s = Q4_SOURCES.filter(x => q4Rows(rec).some(r => r.source === x)); return s.length ? s : null; },
-    deps: ['q2'], applies: f => f.q2 === 'yes', q4context: true },
+    deps: ['q2'], applies: f => f.q2 === 'yes', rowsContext: 'q4' },
   { id: 'q4_link', sec: '1B', tag: 'Q3', q: 'Location of the code: link(s) to the code', type: 'list', norm: normUrl,
     extract: rec => { const l = q4Rows(rec).map(r => r.link).filter(Boolean); return l.length ? l : null; },
     deps: ['q2'], applies: f => f.q2 === 'yes' },
@@ -443,7 +448,7 @@ const ITEMS = [
   { id: 'q6', sec: '2A', tag: 'Q5', q: 'Why is the code unambiguously insufficient?', type: 'multi',
     options: opts([['package', 'Code is a package but does not contain code to reproduce the simulation results'],
                    ['method', 'Code details how to implement a method but not how to reproduce the simulation results'],
-                   ['other_part', 'Code belongs to other part of the paper (e.g., empirical example)'],
+                   ['other_part', 'Code belongs to another part of the paper (e.g., empirical example)'],
                    ['example', 'Code is example/dummy code'],
                    ['different_study', 'Code belongs to a different study or project'],
                    ['other', 'Other']]),
@@ -456,22 +461,24 @@ const ITEMS = [
     deps: ['q7'], applies: f => (f.q7 || []).includes('other') },
   { id: 'q8', sec: '2B', tag: 'Q7', q: 'Why is code not openly available?', type: 'multi',
     options: opts([['not_mentioned', 'Code sharing is not mentioned in the paper'],
-                   ['broken', 'Paper states that code is shared, but the link is broken'],
-                   ['empty', 'Paper states that code is shared, but it is not at the linked location'],
+                   ['broken', 'Paper states that code is shared, but the link to the location is broken'],
+                   ['empty', 'Paper states that code is shared, but it is not at the indicated location'],
                    ['request', 'Code is available upon request'],
                    ['restricted', 'Code is available with restricted access'],
                    ['other', 'Other']]),
     deps: ['q2'], applies: f => f.q2 === 'no', context: [['q8_notes', 'Notes on unavailability']] },
+  { id: 'q8_source', sec: '2B', tag: 'Q7a', q: 'Stated code location: source type(s)', type: 'multi',
+    options: opts(Q4_SOURCES.map(s => [s, s])),
+    extract: rec => { const s = Q4_SOURCES.filter(x => q8Rows(rec).some(r => r.source === x)); return s.length ? s : null; },
+    deps: ['q8'], applies: f => (f.q8 || []).some(c => c === 'broken' || c === 'empty'), rowsContext: 'q8' },
   { id: 'q8_link', sec: '2B', tag: 'Q7a', q: 'Link(s) to the stated code location, as given in the paper', type: 'list', norm: normUrl,
-    extract: rec => {
-      const l = Object.keys(rec).map(k => k.match(/^q8_link_(\d+)$/)).filter(Boolean)
-        .sort((a, b) => a[1] - b[1]).map(m => textVal(rec, m[0])).filter(Boolean);
-      return l.length ? l : null;
-    },
+    extract: rec => { const l = q8Rows(rec).map(r => r.link).filter(Boolean); return l.length ? l : null; },
     deps: ['q8'], applies: f => (f.q8 || []).some(c => c === 'broken' || c === 'empty') },
+  // Section 3 only follows "Potentially sufficient"; "I am unsure" ends the
+  // protocol (it used to lead to Section 3 too)
   { id: 'q_itr_main', sec: '3', tag: 'ITR main', q: 'Did you identify a suitable ITR in the main paper?', type: 'single',
     options: opts([['yes', 'Yes'], ['no', 'No']]),
-    deps: ['q5'], applies: f => ['ps', 'unsure'].includes(f.q5) },
+    deps: ['q5'], applies: f => f.q5 === 'ps' },
   { id: 'q_itr_supp', sec: '3', tag: 'ITR supp.', q: 'Did you identify a suitable ITR in the supplementary materials?', type: 'single',
     options: opts([['yes', 'Yes'], ['no', 'No']]),
     deps: ['q_itr_main'], applies: f => f.q_itr_main === 'no' },
@@ -911,8 +918,8 @@ function renderItem(a, r) {
     const k = keyOf(item, x.value);
     const ctx = [];
     (item.context || []).forEach(([key, label]) => { const v = textVal(a.coders.find(c => c.id === x.coder).rec, key); if (v) ctx.push(`<div class="ctx"><b>${esc(label)}:</b> ${esc(v)}</div>`); });
-    if (item.q4context) {
-      q4Rows(a.coders.find(c => c.id === x.coder).rec).forEach((row, i) =>
+    if (item.rowsContext) {
+      locRows(a.coders.find(c => c.id === x.coder).rec, item.rowsContext).forEach((row, i) =>
         ctx.push(`<div class="ctx"><b>Row ${i + 1}:</b> ${esc(row.source || '—')} · ${esc(row.link || '—')}${row.notes ? `\n<b>Notes:</b> ${esc(row.notes)}` : ''}</div>`));
     }
     return `<tr><th>${esc(x.coder)}</th>${x.value === null
@@ -944,7 +951,7 @@ function renderItem(a, r) {
   }
   if (r.status === 'agree' && !ui.override[pid + '|' + item.id] && !r.override) {
     const who = r.answered.length === a.active.length ? 'All coders' : r.answered.map(x => x.coder).join(' & ');
-    const hasNotes = a.active.some(c => (item.context || []).some(([k]) => textVal(c.rec, k)) || (item.q4context && q4Rows(c.rec).some(row => row.notes || q4Rows(c.rec).length > 1)));
+    const hasNotes = a.active.some(c => (item.context || []).some(([k]) => textVal(c.rec, k)) || (item.rowsContext && locRows(c.rec, item.rowsContext).some(row => row.notes || locRows(c.rec, item.rowsContext).length > 1)));
     const extra = hasNotes ? `<details><summary class="small muted" style="cursor:pointer">Coder notes</summary>${answersTable()}</details>` : '';
     const shotHtml = screenshots();
     return `<div class="item-card agree">
@@ -1138,13 +1145,14 @@ function buildItemLevel(all) {
 
 function buildCoderAnswers() {
   const textCols = ['meta_date', 'q3_notes', 'q6_other_text', 'q7_notes', 'q8_notes', 'general_notes'];
-  const head = ['coder_id', 'paper_id', 'coded', 'form_complete', 'backup_exported', ...ITEMS.map(i => i.id), 'q4_rows', ...textCols];
+  const head = ['coder_id', 'paper_id', 'coded', 'form_complete', 'backup_exported', ...ITEMS.map(i => i.id), 'q4_rows', 'q8_rows', ...textCols];
+  const rowsText = rows => rows.map(r => `${r.source || ''} · ${r.link || ''}${r.notes ? ' · ' + r.notes : ''}`).join(' | ');
   const rows = [];
   Object.keys(state.coders).sort().forEach(cid => {
     Object.entries(state.coders[cid].records).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true })).forEach(([pid, rec]) => {
       rows.push([cid, pid, tf(isCoded(rec)), tf(isTrue(rec._complete)), rec._exported || '',
         ...ITEMS.map(i => exportVal(i, getValue(i, rec))),
-        q4Rows(rec).map(r => `${r.source || ''} · ${r.link || ''}${r.notes ? ' · ' + r.notes : ''}`).join(' | '),
+        rowsText(q4Rows(rec)), rowsText(q8Rows(rec)),
         ...textCols.map(k => textVal(rec, k) || '')]);
     });
   });
