@@ -87,6 +87,7 @@ html, body { height: 100%; overflow: hidden; font-family: var(--sans); color: va
 .sdot.open     { background: #e8a07a; }
 .sdot.third    { background: #c9a227; }
 .sdot.waiting  { background: rgba(255,255,255,0.2); }
+.sdot.mismatch { background: #c0392b; }
 
 /* ── Main ────────────────────────────────────────────────────────── */
 #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -306,7 +307,7 @@ table.answers td.none { color: var(--ink-muted); font-style: italic; background:
 // ══════════════════════════════════════════════════════════════════════
 
 const STORE_KEY = 'recon_state_v1';
-let state = { resolver_id: '', coders: {}, decisions: {} };
+let state = { version: 2, resolver_id: '', coders: {}, decisions: {} };
 const shots = {};          // shots[paperId][coderId] = object URL (in memory only)
 const ui = { view: 'overview', paperId: null, filter: 'open', override: {}, log: [] };
 
@@ -542,6 +543,7 @@ const STATUS_LABEL = {
   na: 'Not applicable', pending: 'Decide earlier item first',
 };
 const PAPER_STATUS = {
+  mismatch: ['Metadata mismatch', 'Same DOI, but the coders\' files give different authors or titles'],
   open:     ['To resolve', 'Items still need a decision'],
   third:    ['Awaiting 3rd coder', 'A coder hit a paywall (Q1) or could not open the code (Q4)'],
   resolved: ['Resolved', 'All discrepancies decided'],
@@ -549,17 +551,41 @@ const PAPER_STATUS = {
   waiting:  ['Awaiting coders', 'Fewer than two coders have coded this paper'],
 };
 
-function allPaperIds() {
-  const ids = new Set();
-  Object.values(state.coders).forEach(c => Object.keys(c.records).forEach(id => ids.add(id)));
-  return [...ids].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+// Papers are matched across coders by DOI, not by paper number: coders'
+// batches can number the same paper differently (P003 in one, P017 in another).
+// Each coder's records are stored under this key, and so are the decisions.
+function doiKey(doi) {
+  return String(doi || '').trim().toLowerCase()
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//, '').replace(/^doi:\s*/, '').replace(/\s+/g, '');
 }
+// A record without a DOI (e.g. a paper a coder added by hand) gets a key of
+// its own, so it is never matched with another coder's paper
+const recordKey = (cid, paperId, rec) => doiKey(rec.meta_doi) || `nodoi:${cid}:${paperId}`;
+const paperNum = id => { const m = String(id || '').match(/\d+/); return m ? +m[0] : Infinity; };
+
+// Sorted by the lowest paper number any coder uses for the paper
+function allPaperKeys() {
+  const first = {};
+  Object.values(state.coders).forEach(c => Object.entries(c.records).forEach(([k, r]) => {
+    const n = paperNum(r._paper_id);
+    if (!(k in first) || n < first[k].n) first[k] = { n, label: r.paper_title || r.meta_title || k };
+  }));
+  return Object.keys(first).sort((a, b) => first[a].n - first[b].n || first[a].label.localeCompare(first[b].label) || a.localeCompare(b));
+}
+
+// The paper metadata comes from the batch files and coders cannot change it,
+// so different authors or titles for one DOI mean the files do not belong
+// together (e.g. a batch made from another version of the data)
+const normMeta = s => String(s || '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
+const META_CHECK = [['meta_authors', 'Authors'], ['meta_title', 'Title']];
 
 function analysePaper(pid) {
   const coders = Object.keys(state.coders).sort()
     .filter(cid => state.coders[cid].records[pid])
-    .map(cid => { const rec = state.coders[cid].records[pid]; return { id: cid, rec, active: isCoded(rec), complete: isTrue(rec._complete) }; });
-  const active = coders.filter(c => c.active);
+    .map(cid => { const rec = state.coders[cid].records[pid]; return { id: cid, rec, active: isCoded(rec), complete: isTrue(rec._complete), paperId: rec._paper_id || '' }; });
+  const mismatch = META_CHECK.filter(([k]) => new Set(coders.map(c => normMeta(c.rec[k])).filter(Boolean)).size > 1).map(([, l]) => l);
+  // Metadata that does not correspond: the answers are not compared at all
+  const active = mismatch.length ? [] : coders.filter(c => c.active);
   const dec = state.decisions[pid] || { items: {} };
   const final = {}, pending = {};
 
@@ -613,14 +639,19 @@ function analysePaper(pid) {
   const decided = items.filter(r => r.needsDecision || r.override);
   const disagreements = items.filter(r => r.status === 'disagree');
   let status;
-  if (active.length < 2) status = 'waiting';
+  if (mismatch.length) status = 'mismatch';
+  else if (active.length < 2) status = 'waiting';
   else if (needsThird) status = 'third';
   else if (decided.length === 0) status = 'agreed';
   else if (open.length) status = 'open';
   else status = 'resolved';
 
   const metaRec = (coders.find(c => c.rec.meta_title) || coders[0] || {}).rec || {};
-  return { pid, coders, active, items, final, triggers, waived, needsThird, open, decided, disagreements, status, dec, meta: metaRec };
+  const nums = [...new Set(coders.map(c => c.paperId).filter(Boolean))];
+  return { pid, coders, active, items, final, triggers, waived, needsThird, open, decided, disagreements, status, dec, meta: metaRec, mismatch,
+    // The paper number(s) the coders' batches use, e.g. "P003" or "P003 / P017"
+    nums: nums.join(' / ') || '—',
+    numsByCoder: nums.length > 1 ? coders.map(c => `${c.id}:${c.paperId}`).join(';') : nums.join(';') };
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -641,12 +672,35 @@ function persist() {
     }
   }
 }
+// Version 1 stored records and decisions by paper number. Version 2 stores
+// them by DOI (recordKey); decisions move to the DOI of the paper they were
+// made for. Their snapshot of the coders' answers still applies, so they stay
+// valid (if one paper number covered two DOIs, the paper whose answers no
+// longer match shows "Coder answers changed").
+function migrateState(s) {
+  if (s.version >= 2) return { version: 2, resolver_id: s.resolver_id || '', coders: s.coders || {}, decisions: s.decisions || {} };
+  const coders = {}, keysByNum = {};
+  Object.entries(s.coders || {}).forEach(([cid, c]) => {
+    const records = {};
+    Object.entries(c.records || {}).forEach(([num, rec]) => {
+      const key = recordKey(cid, num, rec);
+      (keysByNum[num] = keysByNum[num] || new Set()).add(key);
+      const old = records[key];
+      if (!old || (rec._exported || '') >= (old._exported || '')) records[key] = { ...rec, _paper_id: num };
+    });
+    coders[cid] = { ...c, records };
+  });
+  const decisions = {};
+  Object.entries(s.decisions || {}).forEach(([num, d]) =>
+    (keysByNum[num] || []).forEach(key => { decisions[key] = JSON.parse(JSON.stringify(d)); }));
+  return { version: 2, resolver_id: s.resolver_id || '', coders, decisions };
+}
 function loadState() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw) return;
     const s = JSON.parse(raw);
-    if (s && s.coders) state = { resolver_id: s.resolver_id || '', coders: s.coders, decisions: s.decisions || {} };
+    if (s && s.coders) state = migrateState(s);
   } catch (e) {}
 }
 function getDec(pid) {
@@ -680,16 +734,20 @@ async function loadCoderFiles(files) {
     const exported = data.exported || '';
     const coder = state.coders[cid] || (state.coders[cid] = { coder_id: cid, files: [], records: {} });
     let added = 0, replaced = 0, kept = 0, coded = 0;
+    const noDoi = [], seen = {}, dupes = [];
     data.records.forEach(r => {
       if (!r || !r.paper_id) return;
       const { coder_id, paper_id, paper_title, ...rest } = r;
-      const rec = { ...migrateOldKeys(rest), paper_title, _exported: exported, _file: file.name };
-      const old = coder.records[paper_id];
+      const rec = { ...migrateOldKeys(rest), paper_title, _paper_id: paper_id, _exported: exported, _file: file.name };
+      const key = recordKey(cid, paper_id, rec);
+      if (!doiKey(rec.meta_doi)) noDoi.push(paper_id);
+      if (seen[key]) dupes.push(`${seen[key]} and ${paper_id}`); else seen[key] = paper_id;
+      const old = coder.records[key];
       // The newest backup wins, unless it has no answers for a paper the
       // older one does have answers for (e.g. a later batch on another device)
-      if (!old) { coder.records[paper_id] = rec; added++; }
+      if (!old) { coder.records[key] = rec; added++; }
       else if ((exported >= (old._exported || '') && (hasAnswers(rec) || !hasAnswers(old))) || (!hasAnswers(old) && hasAnswers(rec))) {
-        coder.records[paper_id] = rec; replaced++;
+        coder.records[key] = rec; replaced++;
       } else kept++;
       if (isCoded(rec)) coded++;
     });
@@ -699,17 +757,32 @@ async function loadCoderFiles(files) {
     if (replaced) msg += `, ${replaced} replaced earlier records`;
     if (kept) msg += `, ${kept} kept from a file loaded earlier (that one has answers, this one does not)`;
     ui.log.push([coded ? 'ok' : 'warn', msg + (coded ? '' : ' — this looks like an empty batch file, not a coder backup')]);
+    if (noDoi.length) ui.log.push(['warn', `${cid}: ${noDoi.length} paper${noDoi.length !== 1 ? 's have' : ' has'} no DOI (${noDoi.join(', ')}), so ${noDoi.length !== 1 ? 'they' : 'it'} cannot be matched with other coders.`]);
+    if (dupes.length) ui.log.push(['warn', `${cid}: these papers have the same DOI in ${file.name}: ${dupes.join('; ')}. Only one of each is used.`]);
   }
+  const all = analyseAll();
+  if (all.length) ui.log.push(['ok', matchSummary(all)]);
+  const mism = all.filter(a => a.status === 'mismatch');
+  if (mism.length) ui.log.push(['warn', `${mism.length} paper${mism.length !== 1 ? 's have' : ' has'} the same DOI but different authors or titles in different coders' files: ${mism.map(a => a.meta.meta_doi || a.pid).join(', ')}. Their answers are not compared; check that the right files were uploaded.`]);
   persist();
   renderAll();
+}
+
+// How many papers could be compared, e.g. after uploading two batches that
+// only partly overlap
+function matchSummary(all) {
+  const n = s => all.filter(a => a.status !== 'mismatch' && (s ? a.active.length >= 2 : a.active.length < 2)).length;
+  const matched = n(true), single = n(false);
+  return `${all.length} paper${all.length !== 1 ? 's' : ''} in total: ${matched} matched (coded by two or more coders) and compared`
+    + (single ? `, ${single} coded by one coder only so far (listed under "Awaiting coders")` : '') + '.';
 }
 
 async function loadScreenshotZips(files) {
   if (typeof JSZip === 'undefined') { alert('The ZIP library could not be loaded (no internet connection?).'); return; }
   ui.log = [];
-  const pids = allPaperIds();
   const safe = id => id.replace(/[\\/:*?"<>|\s]+/g, '_');   // as in index.html's file names
-  const coderBySafe = Object.fromEntries(Object.keys(state.coders).map(c => [safe(c), c]));
+  // Longest coder names first, so "CoderAB" is not taken for "AB"
+  const coderIds = Object.keys(state.coders).sort((a, b) => safe(b).length - safe(a).length);
   for (const file of files) {
     let zip, n = 0;
     try { zip = await JSZip.loadAsync(file); }
@@ -718,10 +791,13 @@ async function loadScreenshotZips(files) {
       const base = name.split('/').pop();
       const m = base.match(/^(.+)_ITR_screenshot\.(png|jpe?g|gif|webp|bmp)$/i);
       if (!m) continue;
-      const pid = pids.find(p => m[1].startsWith(p + '_'));
+      // File names are <paper number>_<coder>_ITR_screenshot.<ext>, with the
+      // paper number from that coder's own batch
+      const cid = coderIds.find(c => m[1].endsWith('_' + safe(c)));
+      if (!cid) continue;
+      const num = m[1].slice(0, -(safe(cid).length + 1));
+      const pid = Object.keys(state.coders[cid].records).find(k => state.coders[cid].records[k]._paper_id === num);
       if (!pid) continue;
-      const coderSafe = m[1].slice(pid.length + 1);
-      const cid = coderBySafe[coderSafe] || coderSafe;
       const blob = await zip.files[name].async('blob');
       const type = 'image/' + (m[2].toLowerCase() === 'jpg' ? 'jpeg' : m[2].toLowerCase());
       (shots[pid] = shots[pid] || {})[cid] = URL.createObjectURL(new Blob([blob], { type }));
@@ -740,8 +816,8 @@ async function restoreProgress(file) {
     return;
   }
   if (Object.keys(state.coders).length && !confirm('Replace everything currently loaded (coder files and decisions) with the contents of this file?')) return;
-  state = { resolver_id: data.resolver_id || state.resolver_id || '', coders: data.coders, decisions: data.decisions || {} };
-  ui.log = [['ok', `Restored ${file.name}: ${Object.keys(state.coders).length} coders, ${allPaperIds().length} papers.`]];
+  state = migrateState({ ...data, resolver_id: data.resolver_id || state.resolver_id || '' });
+  ui.log = [['ok', `Restored ${file.name}: ${Object.keys(state.coders).length} coders, ${allPaperKeys().length} papers.`]];
   persist();
   renderAll();
 }
@@ -808,29 +884,29 @@ function esc(v) {
 
 function renderAll() {
   renderSidebar();
-  if (ui.view === 'paper' && ui.paperId && allPaperIds().includes(ui.paperId)) renderPaper(ui.paperId);
+  if (ui.view === 'paper' && ui.paperId && allPaperKeys().includes(ui.paperId)) renderPaper(ui.paperId);
   else { ui.view = 'overview'; renderOverview(); }
 }
 
-function analyseAll() { return allPaperIds().map(analysePaper); }
+function analyseAll() { return allPaperKeys().map(analysePaper); }
 
 function renderSidebar() {
   const all = analyseAll();
   const counts = { all: all.length };
   Object.keys(PAPER_STATUS).forEach(s => counts[s] = all.filter(a => a.status === s).length);
-  const tabs = [['open', 'To resolve'], ['third', '3rd coder'], ['resolved', 'Resolved'], ['agreed', 'Agreed'], ['waiting', 'Awaiting'], ['all', 'All']]
+  const tabs = [['mismatch', 'Mismatch'], ['open', 'To resolve'], ['third', '3rd coder'], ['resolved', 'Resolved'], ['agreed', 'Agreed'], ['waiting', 'Awaiting'], ['all', 'All']]
     .filter(([k]) => k === 'open' || k === 'all' || counts[k] > 0 || ui.filter === k);
   document.getElementById('filter-tabs').innerHTML = tabs.map(([k, l]) =>
     `<button class="filter-tab${ui.filter === k ? ' active' : ''}" data-act="filter" data-filter="${k}">${l}<span class="n">${counts[k] || 0}</span></button>`).join('');
 
   const shown = all.filter(a => ui.filter === 'all' || a.status === ui.filter);
-  const icon = { open: '!', third: '3', resolved: '✓', agreed: '✓', waiting: '…' };
+  const icon = { mismatch: '✕', open: '!', third: '3', resolved: '✓', agreed: '✓', waiting: '…' };
   document.getElementById('paper-list').innerHTML = shown.length ? shown.map(a => {
-    const sub = a.status === 'open' ? `${a.pid} · ${a.open.length} open` : `${a.pid} · ${PAPER_STATUS[a.status][0]}`;
-    const label = a.meta.paper_title || a.meta.meta_title || a.pid;
+    const sub = a.status === 'open' ? `${a.nums} · ${a.open.length} open` : `${a.nums} · ${PAPER_STATUS[a.status][0]}`;
+    const label = a.meta.paper_title || a.meta.meta_title || a.nums;
     return `<div class="paper-item${ui.view === 'paper' && ui.paperId === a.pid ? ' active' : ''}" data-act="paper" data-pid="${esc(a.pid)}">
       <div class="sdot ${a.status}">${icon[a.status]}</div>
-      <div class="paper-label"><div class="paper-title-short">${esc(label)}</div><div class="paper-status">${esc(sub)} · ${a.active.length} coder${a.active.length !== 1 ? 's' : ''}</div></div>
+      <div class="paper-label"><div class="paper-title-short">${esc(label)}</div><div class="paper-status">${esc(sub)} · ${(a.status === 'mismatch' ? a.coders : a.active).length} coder${(a.status === 'mismatch' ? a.coders : a.active).length !== 1 ? 's' : ''}</div></div>
     </div>`;
   }).join('') : `<div class="list-empty">${all.length ? 'No papers in this list.' : 'Load the coders\' backup files on the Overview page to begin.'}</div>`;
   document.getElementById('overview-link').classList.toggle('active', ui.view === 'overview');
@@ -859,6 +935,7 @@ function renderOverview() {
     <div class="panel">
       <h3>1 · Coder backup files</h3>
       <p>Upload the <code>backup_&lt;coder&gt;_&lt;date&gt;.json</code> files the coders sent you (from <em>Download backup</em> in the protocol app). You can select several files at once, and add files later, e.g. when a third coder is done. If a coder sends a newer backup, its answers replace the older ones.</p>
+      <p style="margin-top:6px">Papers are matched across coders by DOI, so the coders' batches may number them differently and need not contain the same papers.</p>
       <label class="upload-label">📂 Upload coder backups (.json)<input type="file" accept=".json" multiple data-upload="coders"></label>
       ${coders.length ? `<table class="data">
         <thead><tr><th>Coder</th><th>Files</th><th>Papers</th><th>Coded</th><th>Complete</th><th></th></tr></thead>
@@ -883,9 +960,10 @@ function renderOverview() {
 
     <div class="panel">
       <h3>3 · Papers</h3>
-      ${all.length ? `<div class="stat-grid">${Object.entries(PAPER_STATUS).map(([k, [l, d]]) =>
+      ${all.length ? `<p>${esc(matchSummary(all))}</p>
+        <div class="stat-grid">${Object.entries(PAPER_STATUS).filter(([k]) => k !== 'mismatch' || counts[k]).map(([k, [l, d]]) =>
         `<div class="stat" data-act="filter" data-filter="${k}"><div class="num">${counts[k]}</div><div class="lbl">${l}</div><div class="desc">${d}</div></div>`).join('')}</div>
-        <p class="small muted">${all.length} papers in total. A paper is sent to a third coder when a coder selected the paywall option in Q1 or "Unable to open file(s)" in Q4; use <em>3rd coder list</em> (top bar) for the paper IDs to put in <code>GENERATE_BATCH.R</code>.</p>
+        <p class="small muted">A paper is sent to a third coder when a coder selected the paywall option in Q1 or "Unable to open file(s)" in Q4; <em>3rd coder list</em> (top bar) gives the lines to put in <code>GENERATE_BATCH.R</code>.</p>
         ${firstOpen ? `<button class="btn primary" data-act="paper" data-pid="${esc(firstOpen.pid)}">Start resolving →</button>` : ''}`
       : '<p class="muted">No coder files loaded yet.</p>'}
     </div>
@@ -1010,16 +1088,21 @@ function renderItem(a, r) {
 function renderPaper(pid) {
   const a = analysePaper(pid);
   const m = a.meta;
-  document.getElementById('topbar-title').innerHTML = `${esc(m.paper_title || m.meta_title || pid)} <span>${esc(pid)}</span>`;
+  document.getElementById('topbar-title').innerHTML = `${esc(m.paper_title || m.meta_title || a.nums)} <span>${esc(a.nums)}</span>`;
 
   const coderChips = a.coders.map(c => {
     const date = textVal(c.rec, 'meta_date');
-    if (!c.active) return `<span class="coder-chip inactive">${esc(c.id)} · no answers</span>`;
-    return `<span class="coder-chip${c.complete ? '' : ' incomplete'}">${esc(c.id)}${date ? ` · ${esc(date)}` : ''} · ${c.complete ? '✓ complete' : 'form incomplete'}</span>`;
+    const num = c.paperId ? ` · ${esc(c.paperId)}` : '';
+    if (!isCoded(c.rec)) return `<span class="coder-chip inactive">${esc(c.id)}${num} · no answers</span>`;
+    return `<span class="coder-chip${c.complete ? '' : ' incomplete'}">${esc(c.id)}${num}${date ? ` · ${esc(date)}` : ''} · ${c.complete ? '✓ complete' : 'form incomplete'}</span>`;
   }).join('');
 
   let banners = '';
-  if (a.active.length < 2) banners += `<div class="banner info">Only ${a.active.length} coder${a.active.length !== 1 ? 's have' : ' has'} coded this paper so far. Load the other coder's backup to compare.</div>`;
+  if (a.mismatch.length) {
+    banners += `<div class="banner warn"><b>Metadata mismatch:</b> the coders' files have this DOI, but with different ${esc(a.mismatch.join(' and ').toLowerCase())}. The metadata comes from the batch files, so these answers are probably not about the same paper. They are not compared. Check that each coder's file belongs to this set of batches, then remove or replace the wrong one.
+      <table class="answers" style="margin-top:8px"><tbody>${a.coders.map(c => `<tr><th>${esc(c.id)}${c.paperId ? ' · ' + esc(c.paperId) : ''}</th><td style="background:#fff">${META_CHECK.map(([k, l]) => `<b>${l}:</b> ${esc(c.rec[k] || '—')}`).join('\n')}\n<b>File:</b> ${esc(c.rec._file || '—')}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  else if (a.active.length < 2) banners += `<div class="banner info">Only ${a.active.length} coder${a.active.length !== 1 ? 's have' : ' has'} coded this paper so far. Load the other coder's backup to compare.</div>`;
   if (a.triggers.length) {
     const who = a.triggers.map(t => `${esc(t.coder)} (${esc(t.reason)})`).join(', ');
     if (a.active.length >= 3) banners += `<div class="banner info">A third coder was needed because of ${who}; ${a.active.length} coders are loaded for this paper.</div>`;
@@ -1031,12 +1114,12 @@ function renderPaper(pid) {
   const singles = a.open.filter(r => r.status === 'single');
   const singleBtn = singles.length ? `<div class="banner info"><b>${singles.length}</b> open item${singles.length !== 1 ? 's were' : ' was'} answered by only one coder (${esc([...new Set(singles.map(r => r.answered[0].coder))].join(', '))}): ${esc(singles.map(r => r.item.tag).join(', '))}.
     <button class="btn" style="margin:6px 0 0;display:block" data-act="accept-singles">Accept the only answer for these items (and any that follow from them)</button></div>` : '';
-  const progress = a.status === 'agreed' ? '<div class="banner green">The coders agreed on every item. Nothing to decide.</div>'
+  const progress = a.status === 'mismatch' ? '' : a.status === 'agreed' ? '<div class="banner green">The coders agreed on every item. Nothing to decide.</div>'
     : `<div class="progress-line"><b>${a.disagreements.length}</b> disagreement${a.disagreements.length !== 1 ? 's' : ''} · <b>${nNeed}</b> item${nNeed !== 1 ? 's' : ''} for you to decide · <b>${a.open.length}</b> still open${a.items.some(r => r.status === 'pending') ? ' (more items may follow from your decisions)' : ''}</div>`;
 
   let html = `<div class="paper-head">
-    <div class="pid">${esc(pid)}${m.meta_journal ? ' · ' + esc(m.meta_journal) : ''}${m.meta_year ? ' · ' + esc(m.meta_year) : ''}</div>
-    <h1>${esc(m.meta_title || m.paper_title || pid)}</h1>
+    <div class="pid">${esc(a.nums)}${m.meta_journal ? ' · ' + esc(m.meta_journal) : ''}${m.meta_year ? ' · ' + esc(m.meta_year) : ''}</div>
+    <h1>${esc(m.meta_title || m.paper_title || a.nums)}</h1>
     ${m.meta_authors ? `<div class="authors">${esc(m.meta_authors)}</div>` : ''}
     ${m.meta_doi ? `<a href="https://doi.org/${esc(m.meta_doi)}" target="_blank" rel="noopener">https://doi.org/${esc(m.meta_doi)}</a>` : ''}
     <div class="coder-strip">${coderChips}</div>
@@ -1044,7 +1127,7 @@ function renderPaper(pid) {
   </div>`;
 
   let sec = null;
-  a.items.forEach(r => {
+  if (!a.mismatch.length) a.items.forEach(r => {
     const card = renderItem(a, r);
     if (!card) return;
     if (r.item.sec !== sec) {
@@ -1067,7 +1150,7 @@ function renderPaper(pid) {
   const idx = all.findIndex(x => x.pid === pid);
   const next = all.slice(idx + 1).concat(all.slice(0, idx)).find(x => x.status === 'open');
   html += `<div class="next-row">
-    ${next ? `<button class="btn primary" data-act="paper" data-pid="${esc(next.pid)}">Next paper to resolve (${esc(next.pid)}) →</button>` : '<span class="small muted">No other papers to resolve.</span>'}
+    ${next ? `<button class="btn primary" data-act="paper" data-pid="${esc(next.pid)}">Next paper to resolve (${esc(next.nums)}) →</button>` : '<span class="small muted">No other papers to resolve.</span>'}
   </div>`;
 
   const area = document.getElementById('content-area');
@@ -1094,14 +1177,14 @@ function download(name, blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function progressJson() {
-  return JSON.stringify({ type: 'reconciliation', version: 1, saved: new Date().toISOString(), ...state }, null, 2);
+  return JSON.stringify({ type: 'reconciliation', saved: new Date().toISOString(), ...state, version: 2 }, null, 2);
 }
 function saveProgress() {
   download(`reconciliation_progress_${dateStr()}.json`, new Blob([progressJson()], { type: 'application/json' }));
 }
 
 function buildFinalDataset(all) {
-  const head = ['paper_id', 'short_label', 'title', 'authors', 'year', 'journal', 'doi',
+  const head = ['doi', 'paper_ids', 'short_label', 'title', 'authors', 'year', 'journal',
     'n_coders', 'coder_ids', 'third_coder_triggered', 'third_coder_triggers', 'third_coder_waived',
     'status', 'has_disagreement', 'n_disagreements', 'disagreement_items',
     'n_resolver_decisions', 'resolver_decision_items', 'n_open_items', 'open_items',
@@ -1113,9 +1196,9 @@ function buildFinalDataset(all) {
     const resolvers = [...new Set(used.map(r => r.decision.resolver).filter(Boolean))];
     const resol = a.items.filter(r => ['coder_choice', 'resolver_own', 'resolver_override'].includes(r.resolution))
       .map(r => `${r.item.id}: ${r.resolution === 'coder_choice' ? 'chose ' + r.matches.join(' & ') : r.resolution === 'resolver_own' ? 'own answer' : 'override'}`);
-    return [a.pid, m.paper_title || '', m.meta_title || '', m.meta_authors || '', m.meta_year || '', m.meta_journal || '', m.meta_doi || '',
+    return [m.meta_doi || '', a.numsByCoder, m.paper_title || '', m.meta_title || '', m.meta_authors || '', m.meta_year || '', m.meta_journal || '',
       a.active.length, a.active.map(c => c.id).join(';'), tf(a.triggers.length > 0), a.triggers.map(t => `${t.coder}: ${t.reason}`).join('; '), tf(a.waived),
-      a.status === 'third' ? 'awaiting_third_coder' : a.status === 'waiting' ? 'awaiting_coders' : a.status,
+      { third: 'awaiting_third_coder', waiting: 'awaiting_coders', mismatch: 'metadata_mismatch' }[a.status] || a.status,
       tf(a.disagreements.length > 0), a.disagreements.length, a.disagreements.map(r => r.item.id).join(';'),
       a.decided.length, a.decided.map(r => r.item.id).join(';'), a.open.length, a.open.map(r => r.item.id).join(';'),
       ...a.items.map(r => exportVal(r.item, r.final)),
@@ -1128,7 +1211,7 @@ function buildItemLevel(all) {
   const maxC = Math.max(2, ...all.map(a => a.active.length));
   const coderCols = [];
   for (let i = 1; i <= maxC; i++) coderCols.push(`coder${i}_id`, `coder${i}_answer`);
-  const head = ['paper_id', 'item', 'item_tag', 'question', 'n_coders', 'n_answered', ...coderCols,
+  const head = ['doi', 'paper_ids', 'item', 'item_tag', 'question', 'n_coders', 'n_answered', ...coderCols,
     'status', 'final_answer', 'resolution', 'matches_coders', 'resolution_note', 'decided_at', 'resolver_id'];
   const rows = [];
   all.forEach(a => a.items.forEach(r => {
@@ -1136,7 +1219,7 @@ function buildItemLevel(all) {
     for (let i = 0; i < maxC; i++) { const x = r.answers[i]; cc.push(x ? x.coder : '', x ? exportVal(r.item, x.value) : ''); }
     const used = r.decision && ['coder_choice', 'resolver_own', 'resolver_override'].includes(r.resolution);
     const statusOut = { agree: 'agreement', disagree: 'disagreement', single: 'one_coder', none: 'no_coder', na: 'not_applicable', pending: 'pending' }[r.status];
-    rows.push([a.pid, r.item.id, r.item.tag, r.item.q, a.active.length, r.answered.length, ...cc,
+    rows.push([a.meta.meta_doi || '', a.numsByCoder, r.item.id, r.item.tag, r.item.q, a.active.length, r.answered.length, ...cc,
       statusOut, exportVal(r.item, r.final), r.resolution, r.matches.join(';'), r.note,
       used ? r.decision.decided_at || '' : '', used ? r.decision.resolver || '' : '']);
   }));
@@ -1145,12 +1228,12 @@ function buildItemLevel(all) {
 
 function buildCoderAnswers() {
   const textCols = ['meta_date', 'q3_notes', 'q6_other_text', 'q7_notes', 'q8_notes', 'general_notes'];
-  const head = ['coder_id', 'paper_id', 'coded', 'form_complete', 'backup_exported', ...ITEMS.map(i => i.id), 'q4_rows', 'q8_rows', ...textCols];
+  const head = ['coder_id', 'paper_id', 'doi', 'coded', 'form_complete', 'backup_exported', ...ITEMS.map(i => i.id), 'q4_rows', 'q8_rows', ...textCols];
   const rowsText = rows => rows.map(r => `${r.source || ''} · ${r.link || ''}${r.notes ? ' · ' + r.notes : ''}`).join(' | ');
   const rows = [];
   Object.keys(state.coders).sort().forEach(cid => {
-    Object.entries(state.coders[cid].records).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true })).forEach(([pid, rec]) => {
-      rows.push([cid, pid, tf(isCoded(rec)), tf(isTrue(rec._complete)), rec._exported || '',
+    Object.values(state.coders[cid].records).sort((a, b) => paperNum(a._paper_id) - paperNum(b._paper_id)).forEach(rec => {
+      rows.push([cid, rec._paper_id || '', rec.meta_doi || '', tf(isCoded(rec)), tf(isTrue(rec._complete)), rec._exported || '',
         ...ITEMS.map(i => exportVal(i, getValue(i, rec))),
         rowsText(q4Rows(rec)), rowsText(q8Rows(rec)),
         ...textCols.map(k => textVal(rec, k) || '')]);
@@ -1200,16 +1283,19 @@ function openThirdModal() {
   const all = analyseAll();
   const third = all.filter(a => a.status === 'third');
   const waiting = all.filter(a => a.status === 'waiting');
-  const vec = ids => `c(${ids.map(id => `"${id}"`).join(', ')})`;
+  const vec = ids => `c(${ids.map(id => `"${id}"`).join(',\n  ')})`;
+  // Paper numbers differ between batches, so the batch is selected by DOI:
+  // the R lines look up the numbers in the current data file
+  const dois = [...new Set(third.map(a => a.pid).filter(k => !k.startsWith('nodoi:')))];
   openModal(`<h3>Papers awaiting a third coder</h3>
-    ${third.length ? `<table class="data"><thead><tr><th>Paper</th><th>Reason</th></tr></thead><tbody>
-      ${third.map(a => `<tr><td><b>${esc(a.pid)}</b> ${esc(a.meta.paper_title || '')}</td><td class="small">${a.triggers.map(t => `${esc(t.coder)}: ${esc(t.reason)}`).join('<br>')}</td></tr>`).join('')}
+    ${third.length ? `<table class="data"><thead><tr><th>Paper</th><th>DOI</th><th>Reason</th></tr></thead><tbody>
+      ${third.map(a => `<tr><td><b>${esc(a.nums)}</b> ${esc(a.meta.paper_title || '')}</td><td class="small">${esc(a.meta.meta_doi || '—')}</td><td class="small">${a.triggers.map(t => `${esc(t.coder)}: ${esc(t.reason)}`).join('<br>')}</td></tr>`).join('')}
     </tbody></table>
-    <p style="margin-top:12px">To make a batch for the third coder, set these lines in <code>GENERATE_BATCH.R</code>, and set <code>run_extraction</code> to <code>FALSE</code> so the paper IDs stay the same:</p>
-    <pre id="third-r">coder_ids <- c("ThirdCoderID")\nbatch_ids <- ${vec(third.map(a => a.pid))}</pre>
+    <p style="margin-top:12px">To make a batch for the third coder, put these lines in <code>GENERATE_BATCH.R</code> in place of the <code>coder_ids</code> and <code>batch_ids</code> lines. They look up these DOIs in your data file (<code>auto_report_input_data.rds</code>), so the paper numbers are the ones in that file:</p>
+    <pre id="third-r">coder_ids <- c("ThirdCoderID")\nthird_coder_dois <- ${vec(dois)}\nbatch_ids <- with(readRDS("auto_report_input_data.rds"),\n                  ID[tolower(DOI) %in% third_coder_dois])</pre>
     <button class="btn" data-act="copy" data-target="third-r">Copy</button>`
     : '<p>No papers are waiting for a third coder.</p>'}
-    ${waiting.length ? `<p style="margin-top:14px"><b>Fewer than two coders so far</b> (${waiting.length}): ${waiting.map(a => esc(a.pid)).join(', ')}</p>` : ''}
+    ${waiting.length ? `<p style="margin-top:14px"><b>Fewer than two coders so far</b> (${waiting.length}): ${waiting.map(a => esc(a.nums)).join(', ')}</p>` : ''}
     <div class="modal-btns"><button class="btn" data-act="close-modal">Close</button></div>`);
 }
 
@@ -1264,7 +1350,7 @@ document.addEventListener('click', e => {
     case 'open-img': window.open(t.dataset.src, '_blank'); break;
     case 'reset':
       if (confirm('Remove all loaded coder files and ALL your decisions from this browser? Save progress first if you want to keep them.')) {
-        state = { resolver_id: state.resolver_id, coders: {}, decisions: {} };
+        state = { version: 2, resolver_id: state.resolver_id, coders: {}, decisions: {} };
         ui.log = []; ui.view = 'overview'; persist(); renderAll();
       }
       break;
@@ -1295,7 +1381,7 @@ document.addEventListener('change', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
 loadState();
-if (allPaperIds().length && analyseAll().some(a => a.status === 'open')) ui.filter = 'open';
+if (analyseAll().some(a => a.status === 'mismatch')) ui.filter = 'mismatch';
 renderAll();
 </script>
 </body>
