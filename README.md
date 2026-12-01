@@ -228,13 +228,15 @@ Papers that need a **third coder** are handled first and are left out of this un
 
 ### The procedure, step by step
 
-Every hand-off between the team and a coder is one ZIP file. Its name gives the two coders (coder 1 first) and who opens it next:
+Every hand-off between the team and a coder is one ZIP file. Its name gives the two coders (coder 1 first), the paper numbers and who opens it next:
 
 | File | Made by | Opened by |
 |----|----|----|
-| `reconcile_<coder 1>-<coder 2>_1-coder1_<date>.zip` | the team | coder 1 |
-| `reconcile_<coder 1>-<coder 2>_2-coder2_<date>.zip` | coder 1 | the team (to check), who forward the same file to coder 2 |
-| `reconcile_<coder 1>-<coder 2>_3-team_<date>.zip` | coder 2 | the team |
+| `reconcile_<coder 1>-<coder 2>_<P001-P013>_1-coder1_<date>.zip` | the team | coder 1 |
+| `reconcile_<coder 1>-<coder 2>_<P001-P013>_2-coder2_<date>.zip` | coder 1 | the team (to check), who forward the same file to coder 2 |
+| `reconcile_<coder 1>-<coder 2>_<P001-P013>_3-team_<date>.zip` | coder 2 | the team |
+
+`<P001-P013>` is the first and last paper number of the papers in the file (only those with discrepancies, so not every number in between). It is only added when the numbers are unambiguous: each paper has the same number in both coders' batches, and no number is used for another paper. Otherwise the name has no numbers. Inside the file, papers are always identified by DOI.
 
 Each holds the papers with discrepancies, both coders' answers, the answers given so far, and the screenshots, Links and Keywords Report and PDFs of those papers, so it can be large (about 10 MB for 8 papers): share it via OneDrive or Teams rather than e-mail.
 

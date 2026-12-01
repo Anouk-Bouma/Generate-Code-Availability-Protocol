@@ -1402,7 +1402,7 @@ function renderRoundOverview() {
   const nItems = all.reduce((n, a) => n + a.mineItems.length, 0), nTodo = all.reduce((n, a) => n + a.todo.length, 0);
   const first = all.find(a => a.todo.length) || all[0];
   const next = v.stage === 1 ? `coder 2 (${v.pair.coder2})` : 'the main author team';
-  const outName = handoffName(v.stage + 1, v.pair).replace(dateStr(), '<date>');
+  const outName = handoffName(v.stage + 1, v.pair, v.papers).replace(dateStr(), '<date>');
   document.getElementById('content').innerHTML = `
     <h1 class="page-title">Resolving discrepancies · coder ${v.stage}</h1>
     <p class="lead">You are <b>coder ${v.stage}</b> for the papers that ${esc(v.pair.coder1)} and ${esc(v.pair.coder2)} both coded. For every item on which they disagree${v.stage === 2 ? ' and that coder 1 did not resolve' : ''}, you see each coder's answer${v.stage === 2 ? `, and the answer and note of coder 1 (${esc(v.pair.coder1)}) if they gave one` : ''}. Choose one of three options:</p>
@@ -1528,14 +1528,43 @@ function thirdPanel(all) {
 // ── Hand-off files ──
 // Everything for one pair of coders travels in one ZIP: their papers with
 // discrepancies, both coders' answers, the answers given so far, and the
-// screenshots, reports and PDFs. The name gives the pair (coder 1 first) and
-// who opens it next:
-//   reconcile_<coder 1>-<coder 2>_1-coder1_<date>.zip   team → coder 1
-//   reconcile_<coder 1>-<coder 2>_2-coder2_<date>.zip   coder 1 → team → coder 2
-//   reconcile_<coder 1>-<coder 2>_3-team_<date>.zip     coder 2 → team
+// screenshots, reports and PDFs. The name gives the pair (coder 1 first),
+// the paper numbers (when they are unambiguous, see paperRange) and who
+// opens it next:
+//   reconcile_<coder 1>-<coder 2>_<P001-P013>_1-coder1_<date>.zip   team → coder 1
+//   reconcile_<coder 1>-<coder 2>_<P001-P013>_2-coder2_<date>.zip   coder 1 → team → coder 2
+//   reconcile_<coder 1>-<coder 2>_<P001-P013>_3-team_<date>.zip     coder 2 → team
+// The papers themselves are identified by DOI inside the file; the numbers
+// in the name only make the file easy to recognise.
 const STEP_NAME = { 1: '1-coder1', 2: '2-coder2', 3: '3-team' };
-const handoffName = (step, pair) => `reconcile_${safeName(pair.coder1)}-${safeName(pair.coder2)}_${STEP_NAME[step]}_${dateStr()}.zip`;
-const fileHint = (step, pair) => `reconcile_${safeName(pair.coder1)}-${safeName(pair.coder2)}_${STEP_NAME[step]}_….zip`;
+
+// The first and last paper number of a file ("P001-P013", or "P004" for one
+// paper), but only when every number belongs to exactly one DOI: each paper
+// has the same number in every coder's batch, and no number is used for
+// another paper in any loaded batch. Otherwise no numbers (empty string).
+function paperRange(pids) {
+  const doisOfNum = {};
+  Object.values(state.coders).forEach(c => Object.entries(c.records).forEach(([k, r]) => {
+    if (r._paper_id) (doisOfNum[r._paper_id] = doisOfNum[r._paper_id] || new Set()).add(k);
+  }));
+  const nums = [];
+  for (const pid of pids || []) {
+    const ids = new Set(Object.values(state.coders).map(c => c.records[pid] && c.records[pid]._paper_id).filter(Boolean));
+    if (ids.size !== 1) return '';
+    const num = [...ids][0];
+    if (doisOfNum[num].size !== 1) return '';
+    nums.push(num);
+  }
+  if (!nums.length) return '';
+  nums.sort((a, b) => paperNum(a) - paperNum(b) || a.localeCompare(b));
+  return safeName(nums.length === 1 ? nums[0] : `${nums[0]}-${nums[nums.length - 1]}`);
+}
+const handoffBase = (step, pair, pids) => {
+  const range = paperRange(pids);
+  return `reconcile_${safeName(pair.coder1)}-${safeName(pair.coder2)}${range ? '_' + range : ''}_${STEP_NAME[step]}`;
+};
+const handoffName = (step, pair, pids) => `${handoffBase(step, pair, pids)}_${dateStr()}.zip`;
+const fileHint = (step, pair, pids) => `${handoffBase(step, pair, pids)}_….zip`;
 
 // Team overview, step 4: for each pair of coders, the team chooses who is
 // coder 1 and who is coder 2 (for all papers both coded), then downloads the
@@ -1556,6 +1585,8 @@ function pairsPanel(all) {
     const s3 = list.filter(a => a.status === 'open' && a.stage === 3);
     const resolved = toResolve.filter(a => a.status === 'resolved').length;
     const sent = s1.filter(a => a.rounds[1] && a.rounds[1].sent);
+    // The papers in the file for coder 1 (for the names of the files that come back)
+    const inFile = list.filter(a => a.rounds[1] && (a.rounds[1].sent || a.rounds[1].returned)).map(a => a.pid);
     const select = (field, cur) => `<select data-field="${field}" data-key="${esc(key)}">
         <option value=""${cur ? '' : ' selected'}>— choose —</option>
         ${ids.map(c => `<option value="${esc(c)}"${c === cur ? ' selected' : ''}>${esc(c)}${zipOf(c) ? ` (${esc(zipOf(c))})` : ''}</option>`).join('')}</select>`;
@@ -1564,9 +1595,9 @@ function pairsPanel(all) {
     else if (!chosen) steps.push('<span class="muted">Choose coder 1 and coder 2 to download the round 1 file.</span>');
     if (chosen && s1.length) {
       steps.push(`<button class="btn primary" style="margin:0" data-act="coder1-file" data-key="${esc(key)}">⬇ Round 1 file for coder 1 (${esc(asg.first)}) · ${plural(s1.length, 'paper')}</button>`);
-      if (sent.length) steps.push(`<span class="muted">Downloaded on ${esc(sent[0].rounds[1].sent.slice(0, 10))}. Send it to ${esc(asg.first)}; they send back <code>${esc(fileHint(2, pair))}</code>.</span>`);
+      if (sent.length) steps.push(`<span class="muted">Downloaded on ${esc(sent[0].rounds[1].sent.slice(0, 10))}. Send it to ${esc(asg.first)}; they send back <code>${esc(fileHint(2, pair, inFile))}</code>.</span>`);
     }
-    if (s2.length) steps.push(`Coder 1 is done (${plural(s2.length, 'paper')}): forward <code>${esc(fileHint(2, pair))}</code> to <b>${esc(asg.second)}</b> (coder 2); they send back <code>${esc(fileHint(3, pair))}</code>.`);
+    if (s2.length) steps.push(`Coder 1 is done (${plural(s2.length, 'paper')}): forward <code>${esc(fileHint(2, pair, inFile))}</code> to <b>${esc(asg.second)}</b> (coder 2); they send back <code>${esc(fileHint(3, pair, inFile))}</code>.`);
     if (s3.length) steps.push(`<button class="btn link" style="padding:0" data-act="filter" data-filter="teamcall">${plural(s3.length, 'paper')} need${s3.length === 1 ? 's' : ''} your decision →</button>`);
     if (resolved) steps.push(`<span class="muted">${resolved} resolved</span>`);
     return `<div class="pair-block">
@@ -2025,7 +2056,7 @@ async function downloadCoder1File(key) {
     d.rounds = d.rounds || {};
     d.rounds[1] = { ...(d.rounds[1] || {}), sent: now, to: asg.first };
   });
-  download(handoffName(1, pair), await buildHandoff(1, pair, list.map(a => a.pid), now));
+  download(handoffName(1, pair, list.map(a => a.pid)), await buildHandoff(1, pair, list.map(a => a.pid), now));
   persist();
   renderAll();
 }
@@ -2204,7 +2235,7 @@ async function downloadForTeam() {
   const todo = analyseAll().filter(a => v.papers.includes(a.pid)).reduce((n, a) => n + a.todo.length, 0);
   const next = v.stage === 1 ? 'coder 2' : 'the team';
   if (todo && !confirm(`${todo} item${todo !== 1 ? 's are' : ' is'} not answered yet. ${todo !== 1 ? 'They go' : 'It goes'} to ${next} as if you don't know. Download the file anyway?`)) return;
-  download(handoffName(v.stage + 1, v.pair), await buildHandoff(v.stage + 1, v.pair, v.papers, v.created));
+  download(handoffName(v.stage + 1, v.pair, v.papers), await buildHandoff(v.stage + 1, v.pair, v.papers, v.created));
   v.downloaded = new Date().toISOString();
   persist();
   renderAll();
