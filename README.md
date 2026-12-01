@@ -205,7 +205,7 @@ Send the `.zip` (or the folder). The coder:
 1.  Unzips it and opens `index.html` in a browser.
 2.  On the login screen, uploads `papers_batch_<coder_id>.json` ("Upload batch file (.json)").
 3.  Codes each paper, using `support_file.html` and the PDFs in `pdfs/` as reference. `Protocol_instructions.docx` contains the same instructions for reading on a separate device or on paper.
-4.  Uses **Download backup** periodically and sends you the final backup JSON (plus the `screenshots_<coder>_<date>.zip` that is saved with it, if the coder recorded ITR screenshots). The backup is saved to the browser's Downloads folder.
+4.  Uses **Download backup** periodically and sends you the final backup JSON (plus the `screenshots_<coder>_<date>.zip` that is saved with it, if the coder recorded ITR screenshots). The backup is saved to the browser's Downloads folder. The coder's answers and screenshots are also saved in their browser as they work (screenshots in the browser's file storage, IndexedDB), so closing the browser loses nothing; the backup is how the work reaches you, or moves to another computer.
 
 ------------------------------------------------------------------------
 

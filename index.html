@@ -724,11 +724,64 @@ const store = {};  // { paperId: { ...formData } }
 
 function saveData(paperId, data) {
   store[paperId] = { ...(store[paperId] || {}), ...data };
-  // Screenshots are kept in memory only — excluded from localStorage to avoid quota issues
+  // Screenshots are too large for localStorage (often 1–3 MB each), so they
+  // are saved separately in the browser's file storage (see below)
   try {
     const { _screenshot, ...forStorage } = store[paperId];
     localStorage.setItem('proto_' + paperId, JSON.stringify(forStorage));
   } catch(e) {}
+  if ('_screenshot' in data) saveShot(paperId, data._screenshot);
+}
+
+// Screenshots in the browser's file storage (IndexedDB), which has room for
+// much more than localStorage. Keyed by paper ID, with the paper's DOI, so a
+// screenshot is never shown for a different paper that a later batch gives
+// the same ID. If the browser refuses, screenshots are kept while the page is
+// open, as before, and the coder is told to download a backup.
+const SHOT_DB = 'proto_screenshots', SHOT_STORE = 'shots';
+let shotDbPromise = null, shotWarned = false;
+function shotDbRun(mode, fn) {
+  if (!shotDbPromise) shotDbPromise = new Promise((res, rej) => {
+    if (!window.indexedDB) { rej(new Error('IndexedDB is not available')); return; }
+    const req = indexedDB.open(SHOT_DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(SHOT_STORE);
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
+  });
+  return shotDbPromise.then(db => new Promise((res, rej) => {
+    const tx = db.transaction(SHOT_STORE, mode);
+    const req = fn(tx.objectStore(SHOT_STORE));
+    tx.oncomplete = () => res(req && req.result);
+    tx.onerror = tx.onabort = () => rej(tx.error);
+  }));
+}
+function saveShot(paperId, src) {
+  const doi = (store[paperId] || {}).meta_doi || '';
+  shotDbRun('readwrite', st => src ? st.put({ src, doi }, paperId) : st.delete(paperId)).catch(() => {
+    if (shotWarned || !src) return;
+    shotWarned = true;
+    alert('Your screenshots could not be saved in this browser. They are kept while this page is open: use "Download backup" before you close it.');
+  });
+}
+// Puts the saved screenshots back when the page opens
+async function restoreShots() {
+  let keys, values;
+  try {
+    keys = await shotDbRun('readonly', st => st.getAllKeys());
+    values = await shotDbRun('readonly', st => st.getAll());
+  } catch (e) { return; }
+  keys.forEach((paperId, i) => {
+    const v = values[i];
+    if (!v || !v.src) return;
+    const d = loadData(paperId);
+    if (v.doi && d.meta_doi && v.doi !== d.meta_doi) return;   // this ID is now another paper
+    store[paperId] = { ...d, _screenshot: v.src };
+    const zone = paperId === activePaperId && document.getElementById('screenshot-zone');
+    if (zone && !zone.classList.contains('has-image')) {
+      zone.classList.add('has-image');
+      zone.innerHTML = screenshotHasImageHTML(v.src);
+    }
+  });
 }
 function loadData(paperId) {
   if (!store[paperId]) {
@@ -892,6 +945,10 @@ function restoreFromBackup(input) {
       if (backup.records) {
         backup.records.forEach(r => {
           const { coder_id, paper_id, paper_title, ...data } = r;
+          const old = loadData(paper_id);
+          if (old._screenshot && old.meta_doi && data.meta_doi && old.meta_doi !== data.meta_doi) {
+            saveData(paper_id, { _screenshot: null });
+          }
           saveData(paper_id, migrateOldKeys(data));
         });
       }
@@ -977,7 +1034,7 @@ function clearCurrentPaper() {
   const old = loadData(activePaperId);
   store[activePaperId] = {};
   KEEP_ON_CLEAR.forEach(k => { if (k in old) store[activePaperId][k] = old[k]; });
-  saveData(activePaperId, {});
+  saveData(activePaperId, { _screenshot: null });
   selectPaper(activePaperId);
 }
 
@@ -2450,6 +2507,7 @@ window.addEventListener('DOMContentLoaded', () => {
     toggleSidebar(true);
   }
   document.getElementById('ref-iframe').addEventListener('load', isolateRefSection);
+  restoreShots();
   const savedId = localStorage.getItem('proto_coder_id');
   if (savedId) {
     document.getElementById('login-coder-id').value = savedId;
