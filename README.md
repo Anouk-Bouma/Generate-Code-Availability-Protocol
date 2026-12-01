@@ -213,12 +213,11 @@ Send the `.zip` (or the folder). The coder:
 
 Every paper is coded by two coders. `reconcile.html` (in the repository root; not copied into the batches) compares their answers and lets you decide only the items they did not agree on. Open it in a browser and:
 
-1.  **Upload the coders' backup files** (`backup_<coder>_<date>.json`), several at once if you like. Add files later as they come in, e.g. from a third coder. If a coder sends a newer backup, it replaces their older answers.
-2.  *(Optional)* **Upload the screenshot ZIPs**, to see each coder's ITR screenshot next to their ITR answers. Screenshots are only kept while the tab is open.
-3.  **Work through the "To resolve" list** in the sidebar. For each paper you see every coder's answer per item; agreed items are accepted automatically (you can still change them), and for the others you click the final answer and can add a note.
-4.  **Export results** (top bar) when done.
+1.  **Upload one ZIP file per coder** (*Upload coder ZIP files*), several at once if you like. Each ZIP holds everything for one coder: their backup (`backup_<coder>_<date>.json`), their screenshots (`screenshots_<coder>_<date>.zip`, or the images themselves), and the `support_file.html` and `pdfs/` folder of their batch. The simplest way is to put the coder's backup and screenshot ZIP in their batch folder and zip that folder; folders inside the ZIP, and other files such as `index.html` or `papers_batch_<coder>.json`, are ignored. Add ZIPs later as they come in, e.g. from a third coder. If a coder sends a newer backup, it replaces their older answers. (Backup `.json` files and screenshot ZIPs can also be uploaded on their own.)
+2.  **Work through the "To resolve" list** in the sidebar. For each paper you see every coder's answer per item, with their ITR screenshots; agreed items are accepted automatically (you can still change them), and for the others you click the final answer and can add a note. **Show report** (top bar) opens the paper's section of the Links and Keywords Report next to the form, as in the coder app, with working "Open PDF" links; it is collapsed until you open it. The report section and the PDF are found by DOI, so it does not matter how the coder's batch numbered the paper.
+3.  **Export results** (top bar) when done.
 
-Your decisions are saved in the browser as you go. **Save progress** downloads one file with all coder answers and your decisions; **Restore progress** on the Overview page loads it again (on another computer, or after clearing the browser).
+Everything is saved in the browser as you go: the coders' answers and your decisions, and also the screenshots, reports and PDFs from the ZIP files (in the browser's file storage, IndexedDB), so after reopening the page you can continue without uploading anything again. The Overview page shows what is saved and how much space it takes. Saved files stay until you remove that coder or click *Start over*; PDFs are shared by all coders and are only removed by *Start over*. **Save progress** downloads one file with all coder answers and your decisions; **Restore progress** on the Overview page loads it again (on another computer, or after clearing the browser). It does not include the screenshots, reports and PDFs: on another computer, upload the coders' ZIP files again.
 
 ### How answers are compared
 

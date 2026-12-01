@@ -107,7 +107,32 @@ html, body { height: 100%; overflow: hidden; font-family: var(--sans); color: va
 .top-btn.primary { background: var(--green-bg); color: var(--green-dark); border-color: #b9d8a4; }
 .top-btn.primary:hover { background: #c6e3b4; }
 
-#content-area { flex: 1; overflow-y: auto; padding: 24px 28px 60px; }
+#work-area { flex: 1; display: flex; overflow: hidden; min-height: 0; }
+#content-area { flex: 1; overflow-y: auto; padding: 24px 28px 60px; min-width: 0; }
+
+/* ── Links and Keywords Report panel (as in index.html) ──────────── */
+#ref-panel {
+  width: 46%; min-width: 180px; max-width: 80%;
+  display: flex; flex-direction: column; flex-shrink: 0;
+  background: #fff; border-left: 3px solid var(--border);
+}
+#ref-panel.hidden { display: none; }
+#ref-panel-header {
+  padding: 7px 14px; background: var(--accent-pale); border-bottom: 1px solid var(--accent-light);
+  font-size: 7.5pt; font-weight: 700; color: var(--accent); letter-spacing: 1px;
+  text-transform: uppercase; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+#ref-newtab-btn {
+  font-size: 7.5pt; font-weight: 600; background: none; border: 1px solid var(--accent-light);
+  border-radius: 4px; padding: 2px 8px; color: var(--accent); cursor: pointer;
+  font-family: var(--sans); letter-spacing: 0; text-transform: none;
+}
+#ref-newtab-btn:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+#ref-iframe { flex: 1; border: none; width: 100%; zoom: 0.85; }
+#ref-empty { padding: 18px 16px; font-size: 9pt; color: var(--ink-muted); line-height: 1.6; }
+#report-btn { background: var(--accent-pale); color: var(--accent); border-color: var(--accent-light); }
+#report-btn:hover { background: var(--accent-light); }
 .doc-card { max-width: 980px; margin: 0 auto; }
 
 h1.page-title { font-family: var(--serif); font-size: 17pt; color: var(--accent); margin-bottom: 6px; }
@@ -285,11 +310,23 @@ table.answers td.none { color: var(--ink-muted); font-style: italic; background:
     <div id="topbar">
       <div id="topbar-title">Overview</div>
       <span id="saved-indicator">✓ Saved in browser</span>
+      <button class="top-btn" id="report-btn" data-act="toggle-report" style="display:none">📋 Show report</button>
       <button class="top-btn" data-act="third-modal">3rd coder list</button>
       <button class="top-btn" data-act="save-progress">⬇ Save progress</button>
       <button class="top-btn primary" data-act="export">⬇ Export results</button>
     </div>
-    <div id="content-area"><div class="doc-card" id="content"></div></div>
+    <div id="work-area">
+      <div id="content-area"><div class="doc-card" id="content"></div></div>
+      <!-- Links and Keywords Report, collapsed until opened with "Show report" -->
+      <div id="ref-panel" class="hidden">
+        <div id="ref-panel-header">
+          <span>📋 Links and Keywords Report</span>
+          <button id="ref-newtab-btn" data-act="report-newtab">↗ Open in new tab</button>
+        </div>
+        <iframe id="ref-iframe" title="Links and Keywords Report"></iframe>
+        <div id="ref-empty" style="display:none"></div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -308,8 +345,14 @@ table.answers td.none { color: var(--ink-muted); font-style: italic; background:
 
 const STORE_KEY = 'recon_state_v1';
 let state = { version: 2, resolver_id: '', coders: {}, decisions: {} };
-const shots = {};          // shots[paperId][coderId] = object URL (in memory only)
-const ui = { view: 'overview', paperId: null, filter: 'open', override: {}, log: [] };
+// Loaded from the coders' ZIP files. Too large for localStorage, so they are
+// kept in the browser's file storage (IndexedDB, see "Saved files" below) and
+// read back when the page opens.
+const shots = {};          // shots[paperKey][coderId] = object URL
+const reports = [];        // Links and Keywords Reports: [{ name, coder, html, sections: { paperKey: section id } }]
+const pdfs = {};           // PDF file name (lower case, e.g. 10.1037met0000300.pdf) → object URL
+const assets = {};         // per coder: what was loaded this session { shots, reportPapers, pdfs }
+const ui = { view: 'overview', paperId: null, filter: 'open', override: {}, log: [], reportOpen: false, reportFor: null };
 
 // ── Keys written by older versions of index.html (copied from index.html,
 // migrateOldKeys), so backups made with an older version compare correctly
@@ -712,15 +755,107 @@ function getDec(pid) {
 // ══════════════════════════════════════════════════════════════════════
 // Loading files
 // ══════════════════════════════════════════════════════════════════════
+// ── Saved files (IndexedDB) ──
+// One store, keyed "shot|<paper key>|<coder>", "report|<coder>|<file name>",
+// "pdf|<file name>" and "assets"; values hold the file itself (a Blob, or the
+// report's HTML). If the browser refuses (e.g. storage full or blocked), the
+// files are kept while the tab is open, as before.
+const DB_NAME = 'recon_files', DB_STORE = 'files';
+let dbPromise = null, dbFailed = false;
+const pendingWrites = [];
+const savedBytes = {};     // key → size, for the total shown on the Overview page
+function openDb() {
+  if (!dbPromise) dbPromise = new Promise((res, rej) => {
+    if (!window.indexedDB) { rej(new Error('IndexedDB is not available')); return; }
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(DB_STORE);
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
+  });
+  return dbPromise;
+}
+function dbRun(mode, fn) {
+  return openDb().then(db => new Promise((res, rej) => {
+    const tx = db.transaction(DB_STORE, mode);
+    const req = fn(tx.objectStore(DB_STORE));
+    tx.oncomplete = () => res(req && req.result);
+    tx.onerror = tx.onabort = () => rej(tx.error);
+  }));
+}
+function dbFailedOnce(e) {
+  if (dbFailed) return;
+  dbFailed = true;
+  ui.log.push(['warn', `Screenshots, reports and PDFs could not be saved in this browser (${(e && e.name) || 'error'}); they are kept while this tab is open.`]);
+}
+function saveFile(key, value, bytes) {
+  if (dbFailed) return;
+  savedBytes[key] = bytes || 0;
+  pendingWrites.push(dbRun('readwrite', st => st.put(value, key)).catch(dbFailedOnce));
+}
+function deleteFiles(keys) {
+  keys.forEach(k => delete savedBytes[k]);
+  if (!dbFailed && keys.length) dbRun('readwrite', st => { keys.forEach(k => st.delete(k)); }).catch(() => {});
+}
+// Waits for the files of an upload to be written before the page says it is done
+async function flushWrites() {
+  const w = pendingWrites.splice(0);
+  await Promise.all(w);
+  // Ask the browser not to clear these files when disk space runs low
+  if (w.length && !dbFailed && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+}
+
+// Reads the saved files back when the page opens
+async function restoreSavedFiles() {
+  let values, keys;
+  try {
+    keys = await dbRun('readonly', st => st.getAllKeys());
+    values = await dbRun('readonly', st => st.getAll());
+  } catch (e) { dbFailed = true; return; }
+  keys.forEach((key, i) => {
+    const v = values[i];
+    if (!v) return;
+    if (v.kind === 'shot') {
+      (shots[v.pid] = shots[v.pid] || {})[v.cid] = URL.createObjectURL(v.blob);
+      savedBytes[key] = v.blob.size;
+    } else if (v.kind === 'report') {
+      addReport(v.name, v.html, v.coder, false);
+      savedBytes[key] = v.html.length;
+    } else if (v.kind === 'pdf') {
+      pdfs[v.name] = URL.createObjectURL(v.blob);
+      savedBytes[key] = v.blob.size;
+    } else if (v.kind === 'assets') Object.assign(assets, v.assets);
+  });
+  ui.reportFor = null;
+  renderAll();
+}
+
+// What is saved, for the Overview page
+function savedFilesSummary() {
+  const keys = Object.keys(savedBytes);
+  const n = kind => keys.filter(k => k.startsWith(kind + '|')).length;
+  const mb = Math.round(Object.values(savedBytes).reduce((a, b) => a + b, 0) / 1e6);
+  return { shots: n('shot'), reports: n('report'), pdfs: n('pdf'), mb };
+}
+
 const readText = file => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsText(file); });
 const hasAnswers = rec => Object.keys(rec).some(k => /^q/.test(k) && rec[k] !== null && rec[k] !== '' && rec[k] !== false);
 
 async function loadCoderFiles(files) {
   ui.log = [];
+  const items = [];
   for (const file of files) {
-    let data;
-    try { data = JSON.parse(await readText(file)); }
-    catch (e) { ui.log.push(['warn', `${file.name}: not a valid JSON file — skipped.`]); continue; }
+    try { items.push({ name: file.name, data: JSON.parse(await readText(file)) }); }
+    catch (e) { ui.log.push(['warn', `${file.name}: not a valid JSON file — skipped.`]); }
+  }
+  addBackups(items);
+  finishLoad();
+}
+
+// Adds coder backups ({ name, data } with the parsed JSON); returns the coder IDs
+function addBackups(items) {
+  const cids = [];
+  for (const { name: fileName, data } of items) {
+    const file = { name: fileName };
     if (data && data.type === 'reconciliation') {
       ui.log.push(['warn', `${file.name} is a saved reconciliation file — use "Restore progress" for it.`]);
       continue;
@@ -733,7 +868,8 @@ async function loadCoderFiles(files) {
     if (!cid) { ui.log.push(['warn', `${file.name}: no coder ID in the file — skipped.`]); continue; }
     const exported = data.exported || '';
     const coder = state.coders[cid] || (state.coders[cid] = { coder_id: cid, files: [], records: {} });
-    let added = 0, replaced = 0, kept = 0, coded = 0;
+    if (!cids.includes(cid)) cids.push(cid);
+    let added = 0, replaced = 0, kept = 0, coded = 0, same = 0;
     const noDoi = [], seen = {}, dupes = [];
     data.records.forEach(r => {
       if (!r || !r.paper_id) return;
@@ -746,6 +882,7 @@ async function loadCoderFiles(files) {
       // The newest backup wins, unless it has no answers for a paper the
       // older one does have answers for (e.g. a later batch on another device)
       if (!old) { coder.records[key] = rec; added++; }
+      else if (old._file === file.name && old._exported === exported) { coder.records[key] = rec; same++; }   // loaded before
       else if ((exported >= (old._exported || '') && (hasAnswers(rec) || !hasAnswers(old))) || (!hasAnswers(old) && hasAnswers(rec))) {
         coder.records[key] = rec; replaced++;
       } else kept++;
@@ -756,15 +893,21 @@ async function loadCoderFiles(files) {
     let msg = `${cid}: ${data.records.length} papers in ${file.name} (${coded} coded)`;
     if (replaced) msg += `, ${replaced} replaced earlier records`;
     if (kept) msg += `, ${kept} kept from a file loaded earlier (that one has answers, this one does not)`;
+    if (same === data.records.length) msg += ' — already loaded';
     ui.log.push([coded ? 'ok' : 'warn', msg + (coded ? '' : ' — this looks like an empty batch file, not a coder backup')]);
     if (noDoi.length) ui.log.push(['warn', `${cid}: ${noDoi.length} paper${noDoi.length !== 1 ? 's have' : ' has'} no DOI (${noDoi.join(', ')}), so ${noDoi.length !== 1 ? 'they' : 'it'} cannot be matched with other coders.`]);
     if (dupes.length) ui.log.push(['warn', `${cid}: these papers have the same DOI in ${file.name}: ${dupes.join('; ')}. Only one of each is used.`]);
   }
+  return cids;
+}
+
+function finishLoad() {
   const all = analyseAll();
   if (all.length) ui.log.push(['ok', matchSummary(all)]);
   const mism = all.filter(a => a.status === 'mismatch');
   if (mism.length) ui.log.push(['warn', `${mism.length} paper${mism.length !== 1 ? 's have' : ' has'} the same DOI but different authors or titles in different coders' files: ${mism.map(a => a.meta.meta_doi || a.pid).join(', ')}. Their answers are not compared; check that the right files were uploaded.`]);
   persist();
+  ui.reportFor = null;   // reload the report panel: a report or PDFs may have been added
   renderAll();
 }
 
@@ -777,35 +920,186 @@ function matchSummary(all) {
     + (single ? `, ${single} coded by one coder only so far (listed under "Awaiting coders")` : '') + '.';
 }
 
+const baseName = path => path.split('/').pop();
+const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+const isJunk = path => /(^|\/)(__MACOSX\/|\.)/.test(path);
+const assetsOf = cid => assets[cid] || (assets[cid] = { shots: 0, reportPapers: 0, pdfs: 0 });
+
+// Adds one ITR screenshot. File names are <paper number>_<coder>_ITR_screenshot.<ext>,
+// with the paper number from that coder's own batch, so the paper is found
+// through that coder's record (and so by DOI). Returns the coder ID, or null
+// when the name does not match a loaded coder and paper.
+function addScreenshot(name, blob) {
+  const safe = id => id.replace(/[\\/:*?"<>|\s]+/g, '_');   // as in index.html's file names
+  const m = baseName(name).match(/^(.+)_ITR_screenshot\.(png|jpe?g|gif|webp|bmp)$/i);
+  if (!m) return null;
+  // Longest coder names first, so "CoderAB" is not taken for "AB"
+  const cid = Object.keys(state.coders).sort((a, b) => safe(b).length - safe(a).length).find(c => m[1].endsWith('_' + safe(c)));
+  if (!cid) return null;
+  const num = m[1].slice(0, -(safe(cid).length + 1));
+  const pid = Object.keys(state.coders[cid].records).find(k => state.coders[cid].records[k]._paper_id === num);
+  if (!pid) return null;
+  const type = 'image/' + (m[2].toLowerCase() === 'jpg' ? 'jpeg' : m[2].toLowerCase());
+  const shotsOf = shots[pid] = shots[pid] || {};
+  if (!shotsOf[cid]) assetsOf(cid).shots++;
+  else URL.revokeObjectURL(shotsOf[cid]);
+  const img = new Blob([blob], { type });
+  shotsOf[cid] = URL.createObjectURL(img);
+  saveFile(`shot|${pid}|${cid}`, { kind: 'shot', pid, cid, blob: img }, img.size);
+  return cid;
+}
+
+// Adds the screenshots in a ZIP (or in ZIPs inside it); returns [loaded, names skipped]
+async function addScreenshotZip(zip) {
+  let n = 0; const skipped = [];
+  for (const f of Object.values(zip.files)) {
+    if (f.dir || isJunk(f.name)) continue;
+    if (IMAGE_RE.test(f.name)) { if (addScreenshot(f.name, await f.async('blob'))) n++; else skipped.push(baseName(f.name)); }
+    else if (/\.zip$/i.test(f.name)) {
+      try { const [m, s] = await addScreenshotZip(await JSZip.loadAsync(await f.async('blob'))); n += m; skipped.push(...s); } catch (e) {}
+    }
+  }
+  return [n, skipped];
+}
+const skippedNote = skipped => skipped.length
+  ? `; ${skipped.length} image${skipped.length !== 1 ? 's' : ''} skipped because the name is not <paper>_<coder>_ITR_screenshot or the coder's backup is not loaded (e.g. ${skipped.slice(0, 2).join(', ')})` : '';
+
 async function loadScreenshotZips(files) {
   if (typeof JSZip === 'undefined') { alert('The ZIP library could not be loaded (no internet connection?).'); return; }
   ui.log = [];
-  const safe = id => id.replace(/[\\/:*?"<>|\s]+/g, '_');   // as in index.html's file names
-  // Longest coder names first, so "CoderAB" is not taken for "AB"
-  const coderIds = Object.keys(state.coders).sort((a, b) => safe(b).length - safe(a).length);
   for (const file of files) {
-    let zip, n = 0;
+    let zip;
     try { zip = await JSZip.loadAsync(file); }
     catch (e) { ui.log.push(['warn', `${file.name}: not a valid ZIP file — skipped.`]); continue; }
-    for (const name of Object.keys(zip.files)) {
-      const base = name.split('/').pop();
-      const m = base.match(/^(.+)_ITR_screenshot\.(png|jpe?g|gif|webp|bmp)$/i);
-      if (!m) continue;
-      // File names are <paper number>_<coder>_ITR_screenshot.<ext>, with the
-      // paper number from that coder's own batch
-      const cid = coderIds.find(c => m[1].endsWith('_' + safe(c)));
-      if (!cid) continue;
-      const num = m[1].slice(0, -(safe(cid).length + 1));
-      const pid = Object.keys(state.coders[cid].records).find(k => state.coders[cid].records[k]._paper_id === num);
-      if (!pid) continue;
-      const blob = await zip.files[name].async('blob');
-      const type = 'image/' + (m[2].toLowerCase() === 'jpg' ? 'jpeg' : m[2].toLowerCase());
-      (shots[pid] = shots[pid] || {})[cid] = URL.createObjectURL(new Blob([blob], { type }));
-      n++;
-    }
-    ui.log.push([n ? 'ok' : 'warn', `${file.name}: ${n} screenshot${n !== 1 ? 's' : ''} loaded`]);
+    const [n, skipped] = await addScreenshotZip(zip);
+    ui.log.push([n ? 'ok' : 'warn', `${file.name}: ${n} screenshot${n !== 1 ? 's' : ''} loaded${skippedNote(skipped)}`]);
   }
+  saveFile('assets', { kind: 'assets', assets }, 0);
+  await flushWrites();
+  ui.reportFor = null;
   renderAll();
+}
+
+// A Links and Keywords Report (support_file.html). Its sections are found by
+// the DOI link in each paper's section, so the right section is shown whatever
+// paper number the coder's batch used.
+function addReport(name, html, coder, save = true) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const sections = {};
+  doc.querySelectorAll('section.level2').forEach(sec => {
+    const a = sec.querySelector('a[href*="doi.org/"]');
+    const key = a && doiKey(a.getAttribute('href'));
+    if (key && !sections[key]) sections[key] = sec.id;
+  });
+  const n = Object.keys(sections).length;
+  if (!n) return 0;
+  const i = reports.findIndex(r => r.coder === coder && r.name === name);
+  const entry = { name, coder, html, sections };
+  if (i >= 0) reports[i] = entry; else { reports.push(entry); if (coder && save) assetsOf(coder).reportPapers += n; }
+  if (save) saveFile(`report|${coder}|${name}`, { kind: 'report', name, coder, html }, html.length);
+  return n;
+}
+
+// One ZIP per coder with everything they send back: the backup (.json), the
+// screenshots (a ZIP or loose images), the Links and Keywords Report
+// (support_file.html) and the PDFs. Folders inside the ZIP do not matter.
+async function loadPackages(files) {
+  if (typeof JSZip === 'undefined') { alert('The ZIP library could not be loaded (no internet connection?).'); return; }
+  ui.log = [];
+  for (const file of files) {
+    let zip;
+    try { zip = await JSZip.loadAsync(file); }
+    catch (e) { ui.log.push(['warn', `${file.name}: not a valid ZIP file — skipped.`]); continue; }
+    const entries = Object.values(zip.files).filter(f => !f.dir && !isJunk(f.name));
+
+    // 1. Backups first: screenshots are matched through the coder's records.
+    // The batch file (papers_batch_*.json) has records without answers: skipped.
+    const jsons = [];
+    for (const f of entries.filter(f => /\.json$/i.test(f.name))) {
+      try { jsons.push({ name: baseName(f.name), data: JSON.parse(await f.async('string')) }); } catch (e) {}
+    }
+    const backups = jsons.filter(j => j.data && Array.isArray(j.data.records) && j.data.records.some(r => r && isCoded(migrateOldKeys({ ...r }))));
+    const cids = addBackups(backups);
+    const who = cids.join(', ') || file.name;
+    if (!backups.length) ui.log.push(['warn', `${file.name}: no coder backup with answers found (backup_<coder>_<date>.json).`]);
+
+    // 2. Screenshots: loose images and ZIPs of images
+    const [nShots, skipped] = await addScreenshotZip(zip);
+
+    // 3. Links and Keywords Report
+    let nReport = 0;
+    for (const f of entries.filter(f => /\.html?$/i.test(f.name))) {
+      const html = await f.async('string');
+      if (/<strong>DOI:<\/strong>/.test(html) && /class="level2/.test(html)) nReport += addReport(baseName(f.name), html, cids[0] || '');
+    }
+
+    // 4. PDFs, named <DOI without slashes>.pdf as in the batch folders
+    let nPdf = 0;
+    for (const f of entries.filter(f => /\.pdf$/i.test(f.name))) {
+      const key = baseName(f.name).toLowerCase();
+      if (pdfs[key]) URL.revokeObjectURL(pdfs[key]);
+      const pdf = new Blob([await f.async('blob')], { type: 'application/pdf' });
+      pdfs[key] = URL.createObjectURL(pdf);
+      saveFile(`pdf|${key}`, { kind: 'pdf', name: key, blob: pdf }, pdf.size);
+      nPdf++;
+    }
+    if (cids[0]) assetsOf(cids[0]).pdfs = Math.max(assetsOf(cids[0]).pdfs, nPdf);
+
+    ui.log.push([nReport ? 'ok' : 'warn', `${file.name} (${who}): ${nShots} screenshot${nShots !== 1 ? 's' : ''}${skippedNote(skipped)}; `
+      + (nReport ? `report with ${nReport} paper${nReport !== 1 ? 's' : ''}` : 'no Links and Keywords Report (support_file.html) found')
+      + `; ${nPdf} PDF${nPdf !== 1 ? 's' : ''}.`]);
+  }
+  saveFile('assets', { kind: 'assets', assets }, 0);
+  await flushWrites();
+  finishLoad();
+}
+
+// The report for a paper: preferably one from a coder of this paper
+function reportFor(a) {
+  const ids = a.coders.map(c => c.id);
+  return reports.find(r => r.sections[a.pid] && ids.includes(r.coder)) || reports.find(r => r.sections[a.pid]) || null;
+}
+const pdfFor = a => { const k = doiKey(a.meta.meta_doi); return k ? pdfs[k.replace(/\//g, '') + '.pdf'] : null; };
+
+// The report as a page showing only this paper's section (as index.html
+// does), with its "Open PDF" links pointing to the PDFs from the ZIP files
+function reportPage(rep, sectionId) {
+  const css = `<style>section.level2:not([id="${sectionId.replace(/["\\]/g, '\\$&')}"]) { display: none !important; }
+    #quarto-margin-sidebar { display: none !important; }</style>`;
+  const html = rep.html.replace(/href="pdfs\/([^"]+)"/g, (m, n) => {
+    const url = pdfs[decodeURIComponent(n).toLowerCase()];
+    return url ? `href="${url}"` : m;
+  });
+  const i = html.search(/<\/head>/i);
+  return i >= 0 ? html.slice(0, i) + css + html.slice(i) : css + html;
+}
+
+let reportUrl = null;
+function updateReport(a) {
+  const btn = document.getElementById('report-btn');
+  const panel = document.getElementById('ref-panel');
+  btn.style.display = a ? '' : 'none';
+  btn.textContent = ui.reportOpen ? 'Hide report' : '📋 Show report';
+  panel.classList.toggle('hidden', !a || !ui.reportOpen);
+  // Only build the page when the panel is open and shows another paper
+  if (!a || !ui.reportOpen || ui.reportFor === a.pid) return;
+  ui.reportFor = a.pid;
+  const iframe = document.getElementById('ref-iframe');
+  const empty = document.getElementById('ref-empty');
+  // Keep the previous page for a while: it may be open in another tab
+  if (reportUrl) { const old = reportUrl; setTimeout(() => URL.revokeObjectURL(old), 120000); reportUrl = null; }
+  const rep = reportFor(a);
+  if (!rep) {
+    iframe.style.display = 'none'; iframe.removeAttribute('src');
+    empty.style.display = '';
+    empty.textContent = reports.length
+      ? 'This paper is not in the Links and Keywords Reports that are loaded.'
+      : 'No Links and Keywords Report loaded. Upload the coders\' ZIP files on the Overview page (they are kept only while this tab is open).';
+    return;
+  }
+  empty.style.display = 'none'; iframe.style.display = '';
+  reportUrl = URL.createObjectURL(new Blob([reportPage(rep, rep.sections[a.pid])], { type: 'text/html' }));
+  iframe.src = reportUrl;
 }
 
 async function restoreProgress(file) {
@@ -915,9 +1209,9 @@ function renderSidebar() {
 function renderOverview() {
   document.getElementById('topbar-title').innerHTML = 'Overview';
   ui.lastRendered = null;
+  updateReport(null);
   const coders = Object.values(state.coders).sort((a, b) => a.coder_id.localeCompare(b.coder_id));
   const all = analyseAll();
-  const nShots = Object.values(shots).reduce((n, s) => n + Object.keys(s).length, 0);
   const counts = {};
   Object.keys(PAPER_STATUS).forEach(s => counts[s] = all.filter(a => a.status === s).length);
   const firstOpen = all.find(a => a.status === 'open');
@@ -933,12 +1227,19 @@ function renderOverview() {
     </div>
 
     <div class="panel">
-      <h3>1 · Coder backup files</h3>
-      <p>Upload the <code>backup_&lt;coder&gt;_&lt;date&gt;.json</code> files the coders sent you (from <em>Download backup</em> in the protocol app). You can select several files at once, and add files later, e.g. when a third coder is done. If a coder sends a newer backup, its answers replace the older ones.</p>
-      <p style="margin-top:6px">Papers are matched across coders by DOI, so the coders' batches may number them differently and need not contain the same papers.</p>
-      <label class="upload-label">📂 Upload coder backups (.json)<input type="file" accept=".json" multiple data-upload="coders"></label>
+      <h3>1 · Coder files</h3>
+      <p>Upload <b>one ZIP file per coder</b> with everything for that coder: their backup (<code>backup_&lt;coder&gt;_&lt;date&gt;.json</code>), their screenshots (<code>screenshots_&lt;coder&gt;_&lt;date&gt;.zip</code>), and the <code>support_file.html</code> and <code>pdfs</code> folder from their batch. Zipping the coder's batch folder after adding their backup and screenshots works. You can select several ZIP files at once, and add more later, e.g. when a third coder is done.</p>
+      <p style="margin-top:6px">Papers are matched across coders by DOI, so the coders' batches may number them differently and need not contain the same papers. If a coder sends a newer backup, its answers replace the older ones.</p>
+      <label class="upload-label">📦 Upload coder ZIP files<input type="file" accept=".zip" multiple data-upload="packages"></label>
+      <label class="upload-label" style="background:#f5f4f1;color:var(--ink-mid);border-color:var(--border)">Backup .json only<input type="file" accept=".json" multiple data-upload="coders"></label>
+      <label class="upload-label" style="background:#f5f4f1;color:var(--ink-mid);border-color:var(--border)">Screenshot ZIPs only<input type="file" accept=".zip" multiple data-upload="shots"></label>
+      <p class="small muted" style="margin-top:4px">${(() => {
+        const f = savedFilesSummary();
+        if (dbFailed) return 'The coders\' answers and your decisions are saved in this browser. Screenshots, reports and PDFs could not be saved here, so they are only kept while this tab is open: after reopening the page, upload the ZIP files again.';
+        return `Saved in this browser: the coders' answers and your decisions${f.shots + f.reports + f.pdfs ? `, plus ${f.shots} screenshot${f.shots !== 1 ? 's' : ''}, ${f.reports} report${f.reports !== 1 ? 's' : ''} and ${f.pdfs} PDF${f.pdfs !== 1 ? 's' : ''} (about ${f.mb} MB)` : ''}. They stay until you remove the coder or click <em>Start over</em>. <em>Save progress</em> does not include the screenshots, reports and PDFs: on another computer or browser, upload the ZIP files again.`;
+      })()}</p>
       ${coders.length ? `<table class="data">
-        <thead><tr><th>Coder</th><th>Files</th><th>Papers</th><th>Coded</th><th>Complete</th><th></th></tr></thead>
+        <thead><tr><th>Coder</th><th>Files</th><th>Papers</th><th>Coded</th><th>Complete</th><th>This session</th><th></th></tr></thead>
         <tbody>${coders.map(c => {
           const recs = Object.values(c.records);
           const coded = recs.filter(isCoded).length, complete = recs.filter(r => isTrue(r._complete)).length;
@@ -946,20 +1247,14 @@ function renderOverview() {
           return `<tr><td><b>${esc(c.coder_id)}</b></td>
             <td class="small">${c.files.map(f => esc(f.name)).join('<br>')}${latest ? `<div class="muted">latest export ${esc(latest.slice(0, 10))}</div>` : ''}</td>
             <td>${recs.length}</td><td>${coded}</td><td>${complete}</td>
+            <td class="small">${(() => { const x = assets[c.coder_id]; return x ? `${x.shots} screenshots<br>report: ${x.reportPapers} papers<br>${x.pdfs} PDFs` : '<span class="muted">—</span>'; })()}</td>
             <td><button class="btn link" data-act="remove-coder" data-coder="${esc(c.coder_id)}">remove</button></td></tr>`;
         }).join('')}</tbody></table>` : ''}
       ${ui.log.length ? `<div class="log">${ui.log.map(([t, m]) => `<div class="${t}">${t === 'ok' ? '✓' : '⚠'} ${esc(m)}</div>`).join('')}</div>` : ''}
     </div>
 
     <div class="panel">
-      <h3>2 · ITR screenshots <span class="muted small" style="font-family:var(--sans);font-weight:400">(optional)</span></h3>
-      <p>Upload the <code>screenshots_&lt;coder&gt;_&lt;date&gt;.zip</code> files to see each coder's ITR screenshot next to their ITR answers. Screenshots are only kept while this tab is open, so upload them again after reopening the page.</p>
-      <label class="upload-label">🖼 Upload screenshot ZIPs<input type="file" accept=".zip" multiple data-upload="shots"></label>
-      <span class="small muted">${nShots} screenshot${nShots !== 1 ? 's' : ''} loaded</span>
-    </div>
-
-    <div class="panel">
-      <h3>3 · Papers</h3>
+      <h3>2 · Papers</h3>
       ${all.length ? `<p>${esc(matchSummary(all))}</p>
         <div class="stat-grid">${Object.entries(PAPER_STATUS).filter(([k]) => k !== 'mismatch' || counts[k]).map(([k, [l, d]]) =>
         `<div class="stat" data-act="filter" data-filter="${k}"><div class="num">${counts[k]}</div><div class="lbl">${l}</div><div class="desc">${d}</div></div>`).join('')}</div>
@@ -969,7 +1264,7 @@ function renderOverview() {
     </div>
 
     <div class="panel">
-      <h3>4 · Save and export</h3>
+      <h3>3 · Save and export</h3>
       <ul>
         <li><b>Save progress</b> downloads one file with all loaded coder answers and your decisions. Restore it here to continue on another computer or browser.</li>
         <li><b>Export results</b> downloads a ZIP with the final dataset (one row per paper), the item-level comparison (every item, every coder, and how it was resolved), all coder answers, and a codebook.</li>
@@ -1011,7 +1306,7 @@ function renderItem(a, r) {
     const imgs = a.active.filter(c => s[c.id]).map(c =>
       `<div class="shot"><div class="who">${esc(c.id)}</div><img src="${s[c.id]}" alt="ITR screenshot ${esc(c.id)}" data-act="open-img" data-src="${s[c.id]}"></div>`);
     return imgs.length ? `<div class="shots">${imgs.join('')}</div>`
-      : `<div class="ctx muted" style="margin-top:6px">No screenshots loaded for this paper (upload the coders' screenshot ZIPs on the Overview page).</div>`;
+      : `<div class="ctx muted" style="margin-top:6px">No screenshots loaded for this paper (upload the coders' ZIP files on the Overview page).</div>`;
   };
 
   const head = chipHtml => `<div class="item-head"><span class="q-tag">${esc(item.tag)}</span><span class="q-text">${esc(item.q)}</span>${chipHtml}</div>`;
@@ -1122,6 +1417,7 @@ function renderPaper(pid) {
     <h1>${esc(m.meta_title || m.paper_title || a.nums)}</h1>
     ${m.meta_authors ? `<div class="authors">${esc(m.meta_authors)}</div>` : ''}
     ${m.meta_doi ? `<a href="https://doi.org/${esc(m.meta_doi)}" target="_blank" rel="noopener">https://doi.org/${esc(m.meta_doi)}</a>` : ''}
+    ${pdfFor(a) ? ` · <a href="${pdfFor(a)}" target="_blank" rel="noopener">Open PDF</a>` : ''}
     <div class="coder-strip">${coderChips}</div>
     ${banners}${progress}${singleBtn}
   </div>`;
@@ -1158,6 +1454,7 @@ function renderPaper(pid) {
   document.getElementById('content').innerHTML = html;
   area.scrollTop = keepScroll;
   ui.lastRendered = pid;
+  updateReport(a);
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -1334,13 +1631,26 @@ document.addEventListener('click', e => {
     case 'override': ui.override[pid + '|' + itemId] = true; renderAll(); break;
     case 'cancel-override': delete ui.override[pid + '|' + itemId]; renderAll(); break;
     case 'remove-coder':
-      if (confirm(`Remove all answers of ${t.dataset.coder}? Your decisions are kept, but items that depended on this coder's answers will need to be checked again.`)) {
-        delete state.coders[t.dataset.coder]; persist(); renderAll();
+      if (confirm(`Remove all answers, screenshots and the report of ${t.dataset.coder}? Your decisions are kept, but items that depended on this coder's answers will need to be checked again. (PDFs are kept: they are the same for every coder.)`)) {
+        const cid = t.dataset.coder;
+        delete state.coders[cid];
+        Object.values(shots).forEach(s => { if (s[cid]) { URL.revokeObjectURL(s[cid]); delete s[cid]; } });
+        for (let i = reports.length - 1; i >= 0; i--) if (reports[i].coder === cid) reports.splice(i, 1);
+        delete assets[cid];
+        deleteFiles(Object.keys(savedBytes).filter(k => k.startsWith('shot|') && k.endsWith('|' + cid) || k.startsWith(`report|${cid}|`)));
+        saveFile('assets', { kind: 'assets', assets }, 0);
+        ui.reportFor = null;
+        persist(); renderAll();
       }
       break;
     case 'save-progress': saveProgress(); break;
     case 'export': exportResults(); break;
     case 'third-modal': openThirdModal(); break;
+    case 'toggle-report':
+      ui.reportOpen = !ui.reportOpen;
+      updateReport(ui.view === 'paper' && ui.paperId ? analysePaper(ui.paperId) : null);
+      break;
+    case 'report-newtab': if (reportUrl) window.open(reportUrl, '_blank'); break;
     case 'close-modal': closeModal(); break;
     case 'copy': {
       const txt = document.getElementById(t.dataset.target).textContent;
@@ -1349,8 +1659,17 @@ document.addEventListener('click', e => {
     }
     case 'open-img': window.open(t.dataset.src, '_blank'); break;
     case 'reset':
-      if (confirm('Remove all loaded coder files and ALL your decisions from this browser? Save progress first if you want to keep them.')) {
+      if (confirm('Remove all loaded coder files (answers, screenshots, reports and PDFs) and ALL your decisions from this browser? Save progress first if you want to keep your decisions.')) {
         state = { version: 2, resolver_id: state.resolver_id, coders: {}, decisions: {} };
+        Object.values(shots).forEach(s => Object.values(s).forEach(u => URL.revokeObjectURL(u)));
+        Object.keys(shots).forEach(k => delete shots[k]);
+        Object.values(pdfs).forEach(u => URL.revokeObjectURL(u));
+        Object.keys(pdfs).forEach(k => delete pdfs[k]);
+        reports.length = 0;
+        Object.keys(assets).forEach(k => delete assets[k]);
+        Object.keys(savedBytes).forEach(k => delete savedBytes[k]);
+        if (!dbFailed) dbRun('readwrite', st => st.clear()).catch(() => {});
+        ui.reportFor = null;
         ui.log = []; ui.view = 'overview'; persist(); renderAll();
       }
       break;
@@ -1363,7 +1682,8 @@ document.addEventListener('change', e => {
     const files = [...t.files];
     t.value = '';
     if (!files.length) return;
-    if (t.dataset.upload === 'coders') loadCoderFiles(files);
+    if (t.dataset.upload === 'packages') loadPackages(files);
+    else if (t.dataset.upload === 'coders') loadCoderFiles(files);
     else if (t.dataset.upload === 'shots') loadScreenshotZips(files);
     else if (t.dataset.upload === 'restore') restoreProgress(files[0]);
     return;
@@ -1383,6 +1703,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal()
 loadState();
 if (analyseAll().some(a => a.status === 'mismatch')) ui.filter = 'mismatch';
 renderAll();
+restoreSavedFiles();
 </script>
 </body>
 </html>
