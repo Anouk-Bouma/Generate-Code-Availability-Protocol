@@ -722,22 +722,40 @@ let activeCoderId = null; // set at login (Step 1)
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
 const store = {};  // { paperId: { ...formData } }
 
+// A paper is identified by its DOI, not by its paper number: batches can give
+// the same paper different numbers, and the same number to different papers.
+// So answers and screenshots are saved in the browser under the DOI (the
+// paper number is only used for papers without one, e.g. added by hand). In
+// memory, `store` is keyed by the paper numbers of the batch that is loaded,
+// and is emptied when another batch is loaded.
+function doiKey(doi) {
+  return String(doi || '').trim().toLowerCase()
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//, '').replace(/^doi:\s*/, '').replace(/\s+/g, '');
+}
+function paperDoi(paperId) {
+  const p = papers.find(x => x.id === paperId);
+  return doiKey((p && p.doi) || (store[paperId] || {}).meta_doi);
+}
+function storageKey(paperId) {
+  const doi = paperDoi(paperId);
+  return doi ? 'proto_doi:' + doi : 'proto_' + paperId;
+}
+
 function saveData(paperId, data) {
   store[paperId] = { ...(store[paperId] || {}), ...data };
   // Screenshots are too large for localStorage (often 1–3 MB each), so they
   // are saved separately in the browser's file storage (see below)
   try {
     const { _screenshot, ...forStorage } = store[paperId];
-    localStorage.setItem('proto_' + paperId, JSON.stringify(forStorage));
+    localStorage.setItem(storageKey(paperId), JSON.stringify(forStorage));
   } catch(e) {}
   if ('_screenshot' in data) saveShot(paperId, data._screenshot);
 }
 
 // Screenshots in the browser's file storage (IndexedDB), which has room for
-// much more than localStorage. Keyed by paper ID, with the paper's DOI, so a
-// screenshot is never shown for a different paper that a later batch gives
-// the same ID. If the browser refuses, screenshots are kept while the page is
-// open, as before, and the coder is told to download a backup.
+// much more than localStorage, under the same key as the answers. If the
+// browser refuses, screenshots are kept while the page is open, as before,
+// and the coder is told to download a backup.
 const SHOT_DB = 'proto_screenshots', SHOT_STORE = 'shots';
 let shotDbPromise = null, shotWarned = false;
 function shotDbRun(mode, fn) {
@@ -756,27 +774,35 @@ function shotDbRun(mode, fn) {
   }));
 }
 function saveShot(paperId, src) {
-  const doi = (store[paperId] || {}).meta_doi || '';
-  shotDbRun('readwrite', st => src ? st.put({ src, doi }, paperId) : st.delete(paperId)).catch(() => {
+  const key = storageKey(paperId);
+  shotDbRun('readwrite', st => src ? st.put({ src, doi: paperDoi(paperId) }, key) : st.delete(key)).catch(() => {
     if (shotWarned || !src) return;
     shotWarned = true;
     alert('Your screenshots could not be saved in this browser. They are kept while this page is open: use "Download backup" before you close it.');
   });
 }
-// Puts the saved screenshots back when the page opens
+// Puts the saved screenshots of the batch's papers back (after login, when the
+// papers and their DOIs are known). Screenshots saved by the previous version
+// under the paper number move to the DOI if they belong to the same paper.
 async function restoreShots() {
   let keys, values;
   try {
     keys = await shotDbRun('readonly', st => st.getAllKeys());
     values = await shotDbRun('readonly', st => st.getAll());
   } catch (e) { return; }
-  keys.forEach((paperId, i) => {
-    const v = values[i];
+  const saved = {};
+  keys.forEach((k, i) => { saved[k] = values[i]; });
+  papers.forEach(p => {
+    const key = storageKey(p.id), doi = paperDoi(p.id);
+    let v = saved[key];
+    const old = saved[p.id];
+    if (!v && key !== p.id && old && old.src && old.doi && doiKey(old.doi) === doi) {
+      v = old;
+      shotDbRun('readwrite', st => { st.put({ src: old.src, doi }, key); st.delete(p.id); }).catch(() => {});
+    }
     if (!v || !v.src) return;
-    const d = loadData(paperId);
-    if (v.doi && d.meta_doi && v.doi !== d.meta_doi) return;   // this ID is now another paper
-    store[paperId] = { ...d, _screenshot: v.src };
-    const zone = paperId === activePaperId && document.getElementById('screenshot-zone');
+    store[p.id] = { ...loadData(p.id), _screenshot: v.src };
+    const zone = p.id === activePaperId && document.getElementById('screenshot-zone');
     if (zone && !zone.classList.contains('has-image')) {
       zone.classList.add('has-image');
       zone.innerHTML = screenshotHasImageHTML(v.src);
@@ -786,7 +812,19 @@ async function restoreShots() {
 function loadData(paperId) {
   if (!store[paperId]) {
     try {
-      const raw = localStorage.getItem('proto_' + paperId);
+      const key = storageKey(paperId);
+      let raw = localStorage.getItem(key);
+      // Answers saved by the previous version under the paper number: moved to
+      // the DOI, but only if they are about this paper (same DOI), never
+      // when the number belonged to another paper in an earlier batch
+      if (!raw && key !== 'proto_' + paperId) {
+        const old = localStorage.getItem('proto_' + paperId);
+        if (old && doiKey(JSON.parse(old).meta_doi) === paperDoi(paperId)) {
+          raw = old;
+          localStorage.setItem(key, old);
+          localStorage.removeItem('proto_' + paperId);
+        }
+      }
       if (raw) store[paperId] = migrateOldKeys(JSON.parse(raw));
     } catch(e) {}
   }
@@ -880,6 +918,7 @@ function startSession() {
   // Restore papers list from previous session
   loadPapers();
   if (papers.length > 0) renderSidebar();
+  restoreShots();
 
   document.getElementById('login-overlay').style.display = 'none';
 }
@@ -916,7 +955,10 @@ async function downloadBackup() {
     papersWithScreenshots.forEach(p => {
       const src = loadData(p.id)._screenshot;
       const ext = (src.match(/data:image\/(\w+);base64,/) || [])[1] || 'png';
-      zip.file(`${p.id}_${coderStr}_ITR_screenshot.${ext}`, src.split(',')[1], { base64: true });
+      // Named by the paper's DOI without slashes (as the PDFs), so the
+      // reconcile tool links it to the paper by DOI: <doi>_<coder>_ITR_screenshot
+      const paperStr = (paperDoi(p.id).replace(/\//g, '') || p.id).replace(/[\\/:*?"<>|\s]+/g, '_');
+      zip.file(`${paperStr}_${coderStr}_ITR_screenshot.${ext}`, src.split(',')[1], { base64: true });
     });
     files.push({ name: `screenshots_${coderStr}_${dateStr}.zip`, blob: await zip.generateAsync({ type: 'blob' }) });
   }
@@ -939,17 +981,24 @@ function restoreFromBackup(input) {
     try {
       const backup = JSON.parse(e.target.result);
       if (backup.papers) {
-        papers = backup.papers;
+        // Each paper's DOI (from its record), so its answers are stored by DOI
+        const doiOf = {};
+        (backup.records || []).forEach(r => { if (r && r.paper_id && r.meta_doi) doiOf[r.paper_id] = r.meta_doi; });
+        papers = backup.papers.map(p => ({ ...p, doi: p.doi || doiOf[p.id] || '' }));
         savePapers();
+        // Another batch: its paper numbers may belong to other papers
+        Object.keys(store).forEach(k => delete store[k]);
       }
       if (backup.records) {
         backup.records.forEach(r => {
           const { coder_id, paper_id, paper_title, ...data } = r;
-          const old = loadData(paper_id);
-          if (old._screenshot && old.meta_doi && data.meta_doi && old.meta_doi !== data.meta_doi) {
-            saveData(paper_id, { _screenshot: null });
-          }
-          saveData(paper_id, migrateOldKeys(data));
+          // Answers already saved for this paper (same DOI, e.g. from an
+          // earlier batch) are kept; empty fields in the file do not erase them
+          const merged = { ...loadData(paper_id) };
+          Object.entries(migrateOldKeys(data)).forEach(([k, v]) => {
+            if ((v !== '' && v !== null && v !== undefined) || !(k in merged)) merged[k] = v;
+          });
+          saveData(paper_id, merged);
         });
       }
       if (backup.coder_id) {
@@ -975,6 +1024,16 @@ function loadPapers() {
   try {
     const raw = localStorage.getItem('proto_papers');
     if (raw) papers = JSON.parse(raw);
+    // Lists saved by the previous version have no DOIs: take them from the
+    // answers it saved under the paper number
+    let added = false;
+    papers.forEach(p => {
+      if (p.doi) return;
+      const old = localStorage.getItem('proto_' + p.id);
+      const doi = old ? (JSON.parse(old).meta_doi || '') : '';
+      if (doi) { p.doi = doi; added = true; }
+    });
+    if (added) savePapers();
   } catch(e) {}
 }
 
@@ -1073,18 +1132,23 @@ function pandocHeadingId(text) {
 
 let _refAnchor = '';
 let _refPaperId = '';
+let _refDoi = '';
 
+// The report shows the paper's section by DOI (#doi=... and the postMessage
+// in isolateRefSection; see R/ref_isolate.html). Reports made before that
+// only know paper numbers, so the number is sent along for them.
 function updateRefPanel(paperId) {
   const iframe = document.getElementById('ref-iframe');
   if (!iframe) return;
   const data = paperId ? loadData(paperId) : {};
-  // Fall back to the bare "p005." prefix if no title is stored; the report's
-  // own script (R/ref_isolate.html) matches sections on that ID prefix.
+  const doi = paperId ? paperDoi(paperId) : '';
   const anchor = !paperId ? ''
+    : doi ? 'doi=' + encodeURIComponent(doi)
     : data.meta_title ? pandocHeadingId(`${paperId}. ${data.meta_title}`)
     : paperId.toLowerCase() + '.';
   _refAnchor = anchor;
   _refPaperId = paperId || '';
+  _refDoi = doi;
   const newSrc = 'support_file.html' + (anchor ? '#' + anchor : '');
   const isHashOnlyChange = iframe.src.split('#')[0].endsWith('support_file.html');
   iframe.src = newSrc;
@@ -1107,13 +1171,16 @@ function isolateRefSection() {
   const iframe = document.getElementById('ref-iframe');
   if (!iframe) return;
   try {
-    iframe.contentWindow.postMessage({ type: 'showPaper', id: _refPaperId }, '*');
+    iframe.contentWindow.postMessage({ type: 'showPaper', doi: _refDoi, id: _refPaperId }, '*');
   } catch (e) {}
   try {
     const doc = iframe.contentDocument;
     if (!doc) return;
     const prefix = _refPaperId.toLowerCase() + '.';
-    const target = [...doc.querySelectorAll('section.level2')].find(s => s.id.startsWith(prefix));
+    const sections = [...doc.querySelectorAll('section.level2')];
+    const target = _refDoi
+      ? sections.find(s => { const a = s.querySelector('a[href*="doi.org/"]'); return a && doiKey(decodeURIComponent(a.getAttribute('href'))) === _refDoi; })
+      : sections.find(s => s.id.startsWith(prefix));
     if (!target) return;
     let style = doc.getElementById('_coder_isolate_style');
     if (!style) {
@@ -2507,7 +2574,6 @@ window.addEventListener('DOMContentLoaded', () => {
     toggleSidebar(true);
   }
   document.getElementById('ref-iframe').addEventListener('load', isolateRefSection);
-  restoreShots();
   const savedId = localStorage.getItem('proto_coder_id');
   if (savedId) {
     document.getElementById('login-coder-id').value = savedId;

@@ -925,10 +925,10 @@ const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const isJunk = path => /(^|\/)(__MACOSX\/|\.)/.test(path);
 const assetsOf = cid => assets[cid] || (assets[cid] = { shots: 0, reportPapers: 0, pdfs: 0 });
 
-// Adds one ITR screenshot. File names are <paper number>_<coder>_ITR_screenshot.<ext>,
-// with the paper number from that coder's own batch, so the paper is found
-// through that coder's record (and so by DOI). Returns the coder ID, or null
-// when the name does not match a loaded coder and paper.
+// Adds one ITR screenshot, named <DOI without slashes>_<coder>_ITR_screenshot.<ext>
+// (or, from older versions of the protocol, <paper number>_<coder>_...).
+// Returns the coder ID, or null when the name does not match a loaded coder
+// and paper.
 function addScreenshot(name, blob) {
   const safe = id => id.replace(/[\\/:*?"<>|\s]+/g, '_');   // as in index.html's file names
   const m = baseName(name).match(/^(.+)_ITR_screenshot\.(png|jpe?g|gif|webp|bmp)$/i);
@@ -936,8 +936,13 @@ function addScreenshot(name, blob) {
   // Longest coder names first, so "CoderAB" is not taken for "AB"
   const cid = Object.keys(state.coders).sort((a, b) => safe(b).length - safe(a).length).find(c => m[1].endsWith('_' + safe(c)));
   if (!cid) return null;
-  const num = m[1].slice(0, -(safe(cid).length + 1));
-  const pid = Object.keys(state.coders[cid].records).find(k => state.coders[cid].records[k]._paper_id === num);
+  const prefix = m[1].slice(0, -(safe(cid).length + 1));
+  // The protocol names screenshots by the paper's DOI without slashes (as the
+  // PDFs). Older versions used the paper number in the coder's batch; those are
+  // found through that coder's record, and so also end up at the DOI.
+  const recs = state.coders[cid].records;
+  const pid = allPaperKeys().find(k => !k.startsWith('nodoi:') && safe(k.replace(/\//g, '')) === prefix.toLowerCase())
+    || Object.keys(recs).find(k => recs[k]._paper_id === prefix);
   if (!pid) return null;
   const type = 'image/' + (m[2].toLowerCase() === 'jpg' ? 'jpeg' : m[2].toLowerCase());
   const shotsOf = shots[pid] = shots[pid] || {};

@@ -1,22 +1,36 @@
 <script>
 // Shows only one paper's section of this report. index.html embeds the report
 // in an iframe and tells it which paper to show, either via postMessage
-// ({type: 'showPaper', id: 'P005'}) or via the URL hash (#p005.some-title).
-// This runs inside the report itself because, when index.html is opened as a
-// local file (file://), browsers block the parent page from touching the
-// iframe's contents directly. Sections are matched on the "p005." ID prefix
-// of their anchor, so titles with odd characters can't break the match.
+// ({type: 'showPaper', doi: '10.1037/met0000300', id: 'P005'}) or via the URL
+// hash (#doi=10.1037%2Fmet0000300). This runs inside the report itself
+// because, when index.html is opened as a local file (file://), browsers block
+// the parent page from touching the iframe's contents directly.
+// Sections are matched on the paper's DOI (the first doi.org link in the
+// section, its "Link:" line), so the right paper is shown whatever number a
+// batch gave it. The paper number (id, or a "#p005.some-title" hash) is only
+// used when no DOI is given, as index.html versions before the DOI did.
 (function () {
-  function showPaper(id) {
-    if (!id) return;
+  function normDoi(s) {
+    return String(s || '').trim().toLowerCase()
+      .replace(/^https?:\/\/(dx\.)?doi\.org\//, '').replace(/^doi:\s*/, '').replace(/\s+/g, '');
+  }
+  function findSection(doi, id) {
+    var sections = Array.prototype.slice.call(document.querySelectorAll('section.level2'));
+    var key = normDoi(doi);
+    if (key) {
+      return sections.filter(function (s) {
+        var a = s.querySelector('a[href*="doi.org/"]');
+        return a && normDoi(decodeURIComponent(a.getAttribute('href'))) === key;
+      })[0] || null;
+    }
+    if (!id) return null;
     var prefix = String(id).toLowerCase() + '.';
-    var sections = document.querySelectorAll('section.level2');
-    var target = null;
-    sections.forEach(function (s) {
-      if (!target && s.id.indexOf(prefix) === 0) target = s;
-    });
+    return sections.filter(function (s) { return s.id.indexOf(prefix) === 0; })[0] || null;
+  }
+  function showPaper(doi, id) {
+    var target = findSection(doi, id);
     if (!target) return;
-    sections.forEach(function (s) {
+    document.querySelectorAll('section.level2').forEach(function (s) {
       s.style.setProperty('display', s === target ? '' : 'none', 'important');
     });
     var toc = document.getElementById('quarto-margin-sidebar');
@@ -25,12 +39,15 @@
   }
 
   function showFromHash() {
-    var m = decodeURIComponent(location.hash).match(/^#([^.]+)\./);
-    if (m) showPaper(m[1]);
+    var hash = decodeURIComponent(location.hash);
+    var d = hash.match(/^#doi=(.+)$/);
+    if (d) { showPaper(d[1], null); return; }
+    var m = hash.match(/^#([^.]+)\./);
+    if (m) showPaper(null, m[1]);
   }
 
   window.addEventListener('message', function (e) {
-    if (e.data && e.data.type === 'showPaper') showPaper(e.data.id);
+    if (e.data && e.data.type === 'showPaper') showPaper(e.data.doi, e.data.id);
   });
   window.addEventListener('hashchange', showFromHash);
   if (document.readyState === 'loading') {
