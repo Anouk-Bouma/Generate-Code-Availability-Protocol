@@ -211,10 +211,51 @@ Send the `.zip` (or the folder). The coder:
 
 ## Step 5 — Resolve coder discrepancies (`reconcile.html`)
 
-Every paper is coded by two coders. `reconcile.html` (in the repository root; not copied into the batches) compares their answers and lets you decide only the items they did not agree on. Open it in a browser and:
+Every paper is coded by two coders. `reconcile.html` (in the repository root; not copied into the batches) compares their answers item by item. Items on which the coders agree are accepted automatically; the items on which they differ (the *discrepancies*) are resolved in up to three steps:
+
+1.  **Coder 1.** For every discrepancy, coder 1 chooses:
+    -   **I am sure** → they choose the correct answer; the item is resolved.
+    -   **I think I know the answer** → they choose their preferred answer and can add a note explaining their stance; the item goes to coder 2.
+    -   **I don't know** → no answer needed; the item goes to coder 2.
+2.  **Coder 2**, for the items coder 1 did not resolve, with the same three options; what coder 2 does not resolve goes to the team. Coder 2 sees coder 1's preferred answer and note, and does not see the papers coder 1 resolved completely.
+3.  **Main author team** — makes the final call on what is left.
+
+Coder 1 and coder 2 are the two coders of the paper. The team chooses who is coder 1 and who is coder 2 once per pair of coders, for all papers they both coded; nothing is chosen by default. Unanswered items count as "I don't know".
+
+Papers that need a **third coder** are handled first and are left out of this until the third coder's answers are in: a paper needs a third coder when a coder chose the paywall option in Q1, or "I am unsure" or "Unable to open file(s)" in Q4.
+
+`reconcile.html` opens on a **start screen**: choose whether you work as *Main author team*, *Coder 1* or *Coder 2*, enter your name or coder ID, and upload the file to work on (or continue with the one saved in the browser). *Change role or file* in the sidebar brings you back to it.
+
+### The procedure, step by step
+
+Every hand-off between the team and a coder is one ZIP file. Its name gives the two coders (coder 1 first) and who opens it next:
+
+| File | Made by | Opened by |
+|----|----|----|
+| `reconcile_<coder 1>-<coder 2>_1-coder1_<date>.zip` | the team | coder 1 |
+| `reconcile_<coder 1>-<coder 2>_2-coder2_<date>.zip` | coder 1 | the team (to check), who forward the same file to coder 2 |
+| `reconcile_<coder 1>-<coder 2>_3-team_<date>.zip` | coder 2 | the team |
+
+Each holds the papers with discrepancies, both coders' answers, the answers given so far, and the screenshots, Links and Keywords Report and PDFs of those papers, so it can be large (about 10 MB for 8 papers): share it via OneDrive or Teams rather than e-mail.
+
+| Step | Who | What |
+|----|----|----|
+| 1 | Each coder | Finishes their batch in `index.html`, clicks **Download backup**, puts the downloaded `backup_<coder>_<date>.json` and `screenshots_<coder>_<date>.zip` in their batch folder, zips the folder and sends that ZIP to the team. |
+| 2 | Team | Opens `reconcile.html`, chooses *Main author team*, enters their name and uploads the coders' ZIP files, one at a time or several at once. The start screen lists each coder with their file, papers, screenshots, report and PDFs, and how many papers were matched (and any *Metadata mismatch*); a wrong file can be removed there. When it looks right, **Continue to the overview**. |
+| 3 | Team | **Third coder** (Overview, step 3): for each paper that needs one, the table shows why (which coder gave which answer). Enter the third coder's ID per paper, then click **Batch for \<coder\>** for each third coder and send them the downloaded `<coder>_3rd-coder_<date>.zip`: a batch folder like the ones `GENERATE_BATCH.R` makes (`index.html` and the instructions, taken from the coders' ZIPs, plus the batch file, the report and the PDFs of their papers). The third coder codes it in `index.html` like any batch and sends their ZIP back; upload it as in step 2. The paper then joins the rest, resolved by the two coders who could assess it. |
+| 4 | Team | **Coder 1 and coder 2** (Overview, step 4): for each pair of coders, choose who is coder 1 and who is coder 2 (each coder is listed with the ZIP file their answers came from; choosing one fills in the other). Click **Round 1 file for coder 1** and send the downloaded `…_1-coder1_….zip` to coder 1, together with `reconcile.html` (the same file for everyone). If you change coder 1 and coder 2 after that, the page asks you to confirm, and you send a new round 1 file to the new coder 1. |
+| 5 | Coder 1 | Opens `reconcile.html` in Chrome or Edge, chooses *Coder 1*, enters their coder ID and uploads the file. They answer each item with one of the three options (with **Show report** for the report and PDF) and click **Download file for the team**: this saves `…_2-coder2_….zip` in their Downloads folder, which they send to the team. Their answers are saved in the browser as they go, so they can stop and continue later. |
+| 6 | Team | Uploads coder 1's file under **Upload a file from coder 1 or coder 2** (this records coder 1's answers), then forwards the same file to coder 2. |
+| 7 | Coder 2 | Opens `reconcile.html`, chooses *Coder 2*, enters their coder ID and uploads the file. They answer the items coder 1 did not resolve and click **Download file for the team**, which saves `…_3-team_….zip`; they send it to the team. |
+| 8 | Team | Uploads coder 2's file. Papers with items left are listed under **Team decision** in the sidebar; on each paper's page the team sees both coders' answers and notes and chooses the final answer. The team can also change any answer resolved by a coder (*change*). |
+| 9 | Team | Clicks **Export results** for the final dataset, and **Save progress** regularly as a backup of the decisions. |
+
+A coder can be coder 1 for one pair and coder 2 for another. A coder works on one file at a time in a browser; *Change role or file* opens another one (download the file for the team first). If the team sends a new copy of the same file, answers the coder already gave are kept.
+
+### Using the team view
 
 1.  **Upload one ZIP file per coder** (*Upload coder ZIP files*), several at once if you like. Each ZIP holds everything for one coder: their backup (`backup_<coder>_<date>.json`), their screenshots (`screenshots_<coder>_<date>.zip`, or the images themselves, named by DOI, or by paper number by older versions of the protocol), and the `support_file.html` and `pdfs/` folder of their batch. The simplest way is to put the coder's backup and screenshot ZIP in their batch folder and zip that folder; folders inside the ZIP, and other files such as `index.html` or `papers_batch_<coder>.json`, are ignored. Add ZIPs later as they come in, e.g. from a third coder. If a coder sends a newer backup, it replaces their older answers. (Backup `.json` files and screenshot ZIPs can also be uploaded on their own.)
-2.  **Work through the "To resolve" list** in the sidebar. For each paper you see every coder's answer per item, with their ITR screenshots; agreed items are accepted automatically (you can still change them), and for the others you click the final answer and can add a note. **Show report** (top bar) opens the paper's section of the Links and Keywords Report next to the form, as in the coder app, with working "Open PDF" links; it is collapsed until you open it. The report section and the PDF are found by DOI, so it does not matter how the coder's batch numbered the paper.
+2.  **Handle third coders and the coder 1 / coder 2 files** (see the table above) and then **work through the "Team decision" list** in the sidebar. For each paper you see every coder's answer per item, with their ITR screenshots, and the answers and notes from the rounds; agreed items are accepted automatically (you can still change them), and for the others you click the final answer and can add a note. You can also decide items directly, without rounds: the team's decision always counts. **Show report** (top bar) opens the paper's section of the Links and Keywords Report next to the form, as in the coder app, with working "Open PDF" links; it is collapsed until you open it. The report section and the PDF are found by DOI, so it does not matter how the coder's batch numbered the paper.
 3.  **Export results** (top bar) when done.
 
 Everything is saved in the browser as you go: the coders' answers and your decisions, and also the screenshots, reports and PDFs from the ZIP files (in the browser's file storage, IndexedDB), so after reopening the page you can continue without uploading anything again. The Overview page shows what is saved and how much space it takes. Saved files stay until you remove that coder or click *Start over*; PDFs are shared by all coders and are only removed by *Start over*. **Save progress** downloads one file with all coder answers and your decisions; **Restore progress** on the Overview page loads it again (on another computer, or after clearing the browser). It does not include the screenshots, reports and PDFs: on another computer, upload the coders' ZIP files again.
@@ -226,7 +267,7 @@ Everything is saved in the browser as you go: the coders' answers and your decis
 -   Items follow the protocol's routing. An item only counts if the final answers to the earlier questions lead to it: once you decide Q1 = "No", Q2–Q6 no longer apply and Q7 does (and Q7a, the source type and link given in the paper, once Q7 includes "link is broken" or "not at the indicated location"). Items that depend on an undecided item show as *Waiting* until you decide that item, so work from top to bottom.
 -   Per item, the status is **agreement** (every coder who answered gave the same answer), **disagreement**, **only one coder answered** (the other coder was routed elsewhere; you confirm the answer, or use the button that accepts all of them at once) or **no coder answered**.
 -   Small formatting differences are not disagreements: links are compared without `http(s)://`, `www.` and trailing `/`; "Table 3" equals "table 3"; Q3 and the select-all-that-apply questions are compared as sets. ITR values are compared exactly (`0.87` and `0.870` differ). Notes are shown but not compared.
--   **Third coder:** a paper needs a third coder when a coder selected the paywall option in Q1 or "Unable to open file(s)" in Q4, until three coders have coded it. **3rd coder list** gives their DOIs as R lines for `GENERATE_BATCH.R`, which look up the paper numbers in `auto_report_input_data.rds` and set `batch_ids`. You can also tick "No third coder needed" on a paper.
+-   **Third coder:** a paper needs a third coder when a coder chose the paywall option in Q1, or "I am unsure" or "Unable to open file(s)" in Q4, until three coders have coded it (see step 3 above). You can also tick "No third coder needed" for a paper.
 -   If a newer backup changes the coders' answers to an item you already decided, the item is flagged *Coder answers changed* until you confirm it.
 
 ### What the export contains
@@ -235,8 +276,8 @@ Everything is saved in the browser as you go: the coders' answers and your decis
 
 | File | Contents |
 |----|----|
-| `final_dataset.csv` | One row per paper: `doi`, `paper_ids` (the paper number in each coder's batch, e.g. `CoderAB:P003;CoderLV:P017`, or just `P003` when they are the same), metadata, `n_coders`, `coder_ids`, third-coder triggers, `status` (`agreed`, `resolved`, `open`, `awaiting_third_coder`, `awaiting_coders`, `metadata_mismatch`), `has_disagreement`, `disagreement_items`, `resolver_decision_items`, the final answer per item (`q2` … `itr_supp_link`, as codes; the column names are the keys the protocol saves, which are one higher than the question numbers coders see: `q2` is Q1, `q3` is Q2, …, `q8` is Q7 and `q8_source` and `q8_link` are Q7a), a short summary of how each decided item was resolved, and your note on the paper. |
-| `item_level.csv` | One row per paper × item (with `doi` and `paper_ids`): each coder's answer, the status, the final answer, the resolution (`agreement`, `coder_choice`, `resolver_own`, `resolver_override`, `not_applicable`, `unresolved`), which coders' answers match the final answer, your note and the date. Use this for inter-rater agreement. |
+| `final_dataset.csv` | One row per paper: `doi`, `paper_ids` (the paper number in each coder's batch, e.g. `CoderAB:P003;CoderLV:P017`, or just `P003` when they are the same), metadata, `n_coders`, `coder_ids`, third-coder triggers, `status` (`agreed`, `resolved`, `open`, `awaiting_third_coder`, `awaiting_coders`, `metadata_mismatch`), `has_disagreement`, `disagreement_items`, `resolver_decision_items`, the final answer per item (`q2` … `itr_supp_link`, as codes; the column names are the keys the protocol saves, which are one higher than the question numbers coders see: `q2` is Q1, `q3` is Q2, …, `q8` is Q7 and `q8_source` and `q8_link` are Q7a), a short summary of how each decided item was resolved, `round1_coder` and `round2_coder`, the items resolved in each step (`items_resolved_round1`, `items_resolved_round2`, `items_resolved_team`), and your note on the paper. Items not resolved yet are empty. |
+| `item_level.csv` | One row per paper × item (with `doi` and `paper_ids`): each coder's answer, the status, the final answer, the resolution (`agreement`; `round1_sure` or `round2_sure` when coder 1 or 2 was sure; `coder_choice`, `resolver_own` or `resolver_override` for the team's decisions; `not_applicable`, `unresolved`), `resolved_by` (`agreement`, `round1`, `round2` or `team`), which coders' answers match the final answer, the team's note and the date, and per round the coder, their choice (`sure`, `think`, `unknown`), their answer and note (`round1_coder`, `round1_certainty`, `round1_answer`, `round1_note`, and the same for round 2). Use this for inter-rater agreement. |
 | `coder_answers.csv` | One row per coder × paper (with the paper number in that coder's batch and the `doi`): every item plus the coder's notes. |
 | `codebook.csv` | The codes used in the exports, with the item key and the question number coders see (e.g. item `q5`, Q4, `ps` = Potentially sufficient) |
 | `reconciliation_progress.json` | Same as **Save progress**. |
