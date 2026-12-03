@@ -31,15 +31,25 @@ bib_file   <- "Pilot3.bib"     # BibTeX export (e.g. from Zotero) with the paper
 use_inclusion_file <- FALSE
 inclusion_file     <- "all_articles.rds"   # needs columns doi_no_slash and included
 
-# ── The batch ─────────────────────────────────────────────────────────────────
+# ── The batches ───────────────────────────────────────────────────────────────
 
-# One batch is made per coder, all with the same papers.
-coder_ids <- c("CoderRvA")
-# coder_ids <- c("CoderAB", "CoderLV", "CoderMvA", "CoderRvA")
-
-# Papers in the batch, by ID. Use sprintf() for a range, or list IDs directly.
-batch_ids <- sprintf("P%03d", 1:15)
-# batch_ids <- c("P003", "P017", "P204")
+# One batch is made per coder, with the papers listed for that coder: the
+# coder ID, then their paper numbers. Write numbers (1:20 is P001-P020) or
+# paper IDs (c("P003", "P017")). Coders can get the same or different papers:
+#   batches <- list(
+#     Anouk  = c(1:20, 61:80),   # P001-P020 and P061-P080
+#     Marcel = c(1:20, 41:60),
+#     Lieke  = 21:60,
+#     Robbie = c(21:40, 61:80)
+#   )
+# For a coder ID with spaces or other special characters, use quotes:
+# "Coder 1" = 1:20.
+batches <- list(
+  CoderAB  = 1:15,
+  CoderLV  = 1:15,
+  CoderMvA = 1:15,
+  CoderRvA = 1:15
+)
 
 # ── Which steps to run ────────────────────────────────────────────────────────
 
@@ -65,6 +75,18 @@ if (!file.exists("index.html") || !file.exists("pipeline/3_Batch_Generation.R"))
   stop("Run this script with the project folder as working directory ",
        "(open Generate-Code-Availability-Protocol.Rproj in RStudio first).")
 
+# `batches`: a list of paper numbers or IDs per coder -> paper IDs per coder
+if (!is.list(batches) || !length(batches) || is.null(names(batches)) ||
+    any(is.na(names(batches)) | names(batches) == "") || anyDuplicated(names(batches)))
+  stop("`batches` must be a list with one entry per coder, each named after the coder, ",
+       "e.g. batches <- list(Anouk = 1:20, Marcel = 1:20) (check the settings at the top of GENERATE_BATCH.R)")
+batch_ids_per_coder <- lapply(batches, function(x) {
+  ids <- if (is.numeric(x)) sprintf("P%03d", x) else as.character(x)
+  unique(ids)
+})
+empty <- names(batch_ids_per_coder)[lengths(batch_ids_per_coder) == 0]
+if (length(empty)) stop("No papers listed for: ", paste(empty, collapse = ", "))
+
 for (f in c(if (run_pdf_to_xml) pdf_folder, if (run_extraction) c(xml_folder, bib_file),
             if (run_extraction && use_inclusion_file) inclusion_file))
   if (!file.exists(f)) stop("Not found: ", f, " (check the settings at the top of GENERATE_BATCH.R)")
@@ -81,7 +103,7 @@ run_qmd <- function(path) {
 batch_settings <- list(
   pdf_folder = pdf_folder, xml_folder = xml_folder, bib_file = bib_file,
   use_inclusion_file = use_inclusion_file, inclusion_file = inclusion_file,
-  batch_ids = batch_ids, grobid_url = grobid_url, data_file = data_file,
+  grobid_url = grobid_url, data_file = data_file,
   batches_dir = batches_dir
 )
 
@@ -97,10 +119,11 @@ tryCatch({
   if (!file.exists(data_file))
     stop("Data file not found: ", data_file, " (run step 2 by setting run_extraction <- TRUE)")
 
-  for (coder in coder_ids) {
+  for (coder in names(batch_ids_per_coder)) {
     message("\n══ Step 3: batch for ", coder, " ══")
     batch_settings$coder_id <- coder
+    batch_settings$batch_ids <- batch_ids_per_coder[[coder]]
     source("pipeline/3_Batch_Generation.R", local = new.env(parent = globalenv()), echo = FALSE)
   }
-  message("\nDone: ", length(coder_ids), " batch(es) in ", normalizePath(batches_dir))
+  message("\nDone: ", length(batch_ids_per_coder), " batch(es) in ", normalizePath(batches_dir))
 }, finally = rm(batch_settings, envir = globalenv()))

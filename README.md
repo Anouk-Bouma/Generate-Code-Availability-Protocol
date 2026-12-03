@@ -120,8 +120,7 @@ Open the `.Rproj` in RStudio, open `GENERATE_BATCH.R`, change the settings at th
 | `xml_folder` | folder for the XML files: step 1 writes them, step 2 reads them |
 | `bib_file` | BibTeX export with the papers' metadata |
 | `use_inclusion_file`, `inclusion_file` | `TRUE`: only keep papers marked `included` in the inclusion file; `FALSE`: keep every paper in the `.bib` that has a DOI |
-| `coder_ids` | one batch is made per coder, all with the same papers, e.g. `c("CoderAB", "CoderLV")` |
-| `batch_ids` | the papers in the batch, e.g. `sprintf("P%03d", 1:15)` or `c("P003", "P017")` |
+| `batches` | which papers each coder gets: one entry per coder, named after the coder, with paper numbers (`1:20` is P001–P020) or paper IDs (`c("P003", "P017")`). Coders can get the same or different papers, e.g. `list(Anouk = c(1:20, 61:80), Marcel = c(1:20, 41:60), Lieke = 21:60, Robbie = c(21:40, 61:80))`. One run makes a batch for every coder listed. |
 | `run_pdf_to_xml` | run step 1 (only converts PDFs that don't have an XML yet) |
 | `run_extraction` | run step 2 (rebuilds the data file and the paper IDs; see *About IDs* below) |
 | `grobid_url`, `data_file`, `batches_dir` | advanced: GROBID server, data file between steps 2 and 3, output folder |
@@ -172,7 +171,7 @@ What it does:
 
 ## Step 3 — Package a coder batch (`pipeline/3_Batch_Generation.R`)
 
-Run from `GENERATE_BATCH.R`, once per coder in `coder_ids`, with the settings `batch_ids`, `pdf_folder`, `data_file` and `batches_dir`. The coder ID goes in the folder name and pre-fills the app's Coder ID field. The PDF folder and data file are also passed on to `R/report_template.qmd`, so the report finds the PDFs and shows an "Open PDF" link for each paper.
+Run from `GENERATE_BATCH.R`, once per coder in `batches`, with that coder's papers and the settings `pdf_folder`, `data_file` and `batches_dir`. The coder ID goes in the folder name and pre-fills the app's Coder ID field. The PDF folder and data file are also passed on to `R/report_template.qmd`, so the report finds the PDFs and shows an "Open PDF" link for each paper.
 
 ### What it produces
 
@@ -192,7 +191,7 @@ The name gives the coder, the first paper of each run of consecutive paper numbe
 
 ### Warnings to check in the console
 
--   `Requested IDs not found in auto_report_input_data.rds: …` — an ID in `batch_ids` isn't in the data (typo, or step 2 not re-run).
+-   `Requested IDs not found in auto_report_input_data.rds: …` — a paper in `batches` isn't in the data (typo, or step 2 not re-run).
 -   `No PDF found for these doi_no_slash values: …` — the paper is in the data but its PDF isn't under `pdf_folder`. That paper ends up in the JSON/report but with no PDF in `pdfs/`.
 -   `No zip executable found …` — the folder is complete; zip it manually if you need the archive.
 
@@ -317,7 +316,7 @@ source("GENERATE_BATCH.R")
 | Step 1 errors or hangs | GROBID server unreachable — set `grobid_url` in `GENERATE_BATCH.R` to another server from the `convert.json` list. |
 | Step 2: few articles "matched to an XML file" | PDF filenames aren't `<doi_no_slash>.pdf`, or step 1 didn't run for those PDFs. |
 | Step 2: "Included 0 items" | `all_articles.rds` lacks an `included` column, or no rows are `TRUE`, or `doi_no_slash` doesn't match the `.bib` DOIs. |
-| Step 3: "Requested IDs not found" | Run step 2 (`run_extraction <- TRUE`), or fix the IDs in `batch_ids`. IDs are `P001…` in the order papers appear in the filtered data. |
+| Step 3: "Requested IDs not found" | Run step 2 (`run_extraction <- TRUE`), or fix the paper numbers in `batches`. IDs are `P001…` in the order papers appear in the filtered data. |
 | Step 3: "No PDF found for these doi_no_slash values" | The PDF isn't under `pdf_folder`, or is named differently from its `doi_no_slash`. |
 | Step 3: no `.zip` produced | No `zip` executable found — install one or zip the folder manually; the folder itself is complete. |
 | `quarto_render` fails in step 3 | Quarto CLI not installed / not on `PATH`; check `quarto::quarto_path()`. |
