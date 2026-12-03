@@ -66,7 +66,17 @@ message("Packaging ", nrow(batch), " of ", length(batch_ids), " requested papers
 
 # ── Create output folder ─────────────────────────────────────────────────────
 
-folder_name <- sprintf("%s_%s-%s", coder_id, batch$ID[1], batch$ID[nrow(batch)])
+# Folder name: the coder, the first paper of each run of consecutive paper
+# numbers, and the number of papers, e.g. "Anouk_P001_P061_40" for P001-P020
+# and P061-P080 (a range like P001-P080 would suggest all 80 papers)
+id_nums <- suppressWarnings(as.integer(sub("^[^0-9]*", "", batch$ID)))
+if (anyNA(id_nums)) {
+  run_starts <- batch$ID[1]
+} else {
+  ord <- order(id_nums)
+  run_starts <- batch$ID[ord][c(TRUE, diff(id_nums[ord]) != 1)]
+}
+folder_name <- paste(c(coder_id, run_starts, nrow(batch)), collapse = "_")
 out_dir <- file.path(batches_dir, folder_name)
 pdf_dir <- file.path(out_dir, "pdfs")
 dir.create(pdf_dir, recursive = TRUE, showWarnings = FALSE)
