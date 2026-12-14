@@ -14,8 +14,9 @@
 #   3. pipeline/3_Batch_Generation.R               one folder + .zip per coder in
 #                                                   batches_dir, with the PDFs, the
 #                                                   Links and Keywords Report,
-#                                                   index.html, the printable
-#                                                   instructions and the batch JSON
+#                                                   index.html and the batch JSON
+#                                                   (not the Word instructions:
+#                                                   send those separately)
 # You don't need to open, edit or run the scripts in pipeline/ or R/.
 
 # ══ Settings ══════════════════════════════════════════════════════════════════
@@ -32,6 +33,11 @@ use_inclusion_file <- FALSE
 inclusion_file     <- "all_articles.rds"   # needs columns doi_no_slash and included
 
 # ── The batches ───────────────────────────────────────────────────────────────
+
+# Name for this round of batches, put at the start of every batch folder and
+# .zip name: batch_name <- "Phase1" gives e.g. "Phase1_Anouk_P001_10".
+# Use "" for no name. Letters, numbers, - and _ only (no spaces).
+batch_name <- "Phase1"
 
 # One batch is made per coder, with the papers listed for that coder: the
 # coder ID, then their paper numbers. Write numbers (1:20 is P001-P020) or
@@ -87,6 +93,11 @@ batch_ids_per_coder <- lapply(batches, function(x) {
 empty <- names(batch_ids_per_coder)[lengths(batch_ids_per_coder) == 0]
 if (length(empty)) stop("No papers listed for: ", paste(empty, collapse = ", "))
 
+if (!is.character(batch_name) || length(batch_name) != 1 || is.na(batch_name) ||
+    !grepl("^[A-Za-z0-9_-]*$", batch_name))
+  stop("`batch_name` must be one name with only letters, numbers, - and _ (or \"\" for none), ",
+       "e.g. batch_name <- \"Phase1\" (check the settings at the top of GENERATE_BATCH.R)")
+
 for (f in c(if (run_pdf_to_xml) pdf_folder, if (run_extraction) c(xml_folder, bib_file),
             if (run_extraction && use_inclusion_file) inclusion_file))
   if (!file.exists(f)) stop("Not found: ", f, " (check the settings at the top of GENERATE_BATCH.R)")
@@ -104,7 +115,7 @@ batch_settings <- list(
   pdf_folder = pdf_folder, xml_folder = xml_folder, bib_file = bib_file,
   use_inclusion_file = use_inclusion_file, inclusion_file = inclusion_file,
   grobid_url = grobid_url, data_file = data_file,
-  batches_dir = batches_dir
+  batches_dir = batches_dir, batch_name = batch_name
 )
 
 tryCatch({

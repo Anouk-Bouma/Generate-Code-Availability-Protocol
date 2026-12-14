@@ -5,9 +5,9 @@
 #
 # Step 3 of the pipeline. Assembles everything a coder needs for one batch of
 # papers into a single self-contained folder (and a matching .zip): only the
-# PDFs for that batch, the filtered links-and-keywords report, index.html, the
-# printable protocol instructions (Protocol_instructions.docx), and the
-# papers_batch.json to upload there.
+# PDFs for that batch, the filtered links-and-keywords report, index.html and
+# the papers_batch.json to upload there. The Word instructions are not included
+# (they are sent to coders separately).
 #
 # Steps 1 and 2 (pipeline/1_pdf_to_XML.qmd, pipeline/2_link_and_keyword_
 # extraction.qmd) must have run before; this script only reads their merged
@@ -32,7 +32,8 @@ project_root <- getwd()
 
 cfg <- if (exists("batch_settings", envir = globalenv())) get("batch_settings", envir = globalenv()) else list()
 
-coder_id  <- cfg$coder_id %||% "coder01"
+coder_id   <- cfg$coder_id %||% "coder01"
+batch_name <- cfg$batch_name %||% ""   # e.g. "Phase1"; starts the folder name
 
 # Papers to include: an explicit ID vector. Use sprintf() for a contiguous
 # range, or list specific IDs directly.
@@ -48,7 +49,6 @@ batches_dir <- cfg$batches_dir %||% "Batches"
 
 report_qmd  <- "R/report_template.qmd"
 index_file  <- "index.html"
-instructions_file <- "Protocol_instructions.docx"    # printable instructions
 
 # ── Load and filter ──────────────────────────────────────────────────────────
 
@@ -66,9 +66,10 @@ message("Packaging ", nrow(batch), " of ", length(batch_ids), " requested papers
 
 # ── Create output folder ─────────────────────────────────────────────────────
 
-# Folder name: the coder, the first paper of each run of consecutive paper
-# numbers, and the number of papers, e.g. "Anouk_P001_P061_40" for P001-P020
-# and P061-P080 (a range like P001-P080 would suggest all 80 papers)
+# Folder name: the batch name (if set), the coder, the first paper of each run
+# of consecutive paper numbers, and the number of papers, e.g.
+# "Phase1_Anouk_P001_P061_40" for P001-P020 and P061-P080 (a range like
+# P001-P080 would suggest all 80 papers)
 id_nums <- suppressWarnings(as.integer(sub("^[^0-9]*", "", batch$ID)))
 if (anyNA(id_nums)) {
   run_starts <- batch$ID[1]
@@ -76,7 +77,7 @@ if (anyNA(id_nums)) {
   ord <- order(id_nums)
   run_starts <- batch$ID[ord][c(TRUE, diff(id_nums[ord]) != 1)]
 }
-folder_name <- paste(c(coder_id, run_starts, nrow(batch)), collapse = "_")
+folder_name <- paste(c(if (nzchar(batch_name)) batch_name, coder_id, run_starts, nrow(batch)), collapse = "_")
 out_dir <- file.path(batches_dir, folder_name)
 pdf_dir <- file.path(out_dir, "pdfs")
 dir.create(pdf_dir, recursive = TRUE, showWarnings = FALSE)
@@ -134,17 +135,13 @@ file.remove(rendered_path)
 
 write_batch_json(batch, file.path(out_dir, paste0("papers_batch_", coder_id, ".json")), coder_id = coder_id)
 
-# ── Copy index.html and the printable instructions ──────────────────────────
+# ── Copy index.html ──────────────────────────────────────────────────────────
 
 file.copy(index_file, file.path(out_dir, "index.html"), overwrite = TRUE)
 
-# Word version of the protocol instructions, for reading on a separate device or
-# on paper. Optional: the batch works without it, so only warn if it's missing.
-if (file.exists(instructions_file)) {
-  file.copy(instructions_file, file.path(out_dir, basename(instructions_file)), overwrite = TRUE)
-} else {
-  warning("Instructions file not found, not copied into the batch: ", instructions_file)
-}
+# The Word instructions are sent separately. A copy left in this folder by an
+# earlier run is removed, so it doesn't end up in the .zip.
+unlink(file.path(out_dir, "Protocol_instructions.docx"))
 
 # ── Zip it up ─────────────────────────────────────────────────────────────────
 # Shells out to a zip executable rather than using the zip package's zip()/
@@ -170,6 +167,8 @@ if (is.na(zip_exe)) {
           "skipping .zip creation. The folder at ", out_dir, " is still complete.")
   zip_path <- NA_character_
 } else {
+  # zip adds to an existing archive instead of replacing it, so start fresh
+  unlink(zip_path)
   old_wd <- setwd(batches_dir)
   # tryCatch/finally instead of on.exit(): this script is also source()d from
   # GENERATE_BATCH.R, where a top-level on.exit() doesn't restore the folder
