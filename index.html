@@ -620,6 +620,27 @@ code { font-family: var(--mono); font-size: 8.5pt; background: #ededea; padding:
 }
 .login-upload-label:hover { border-color: var(--accent-mid); color: var(--accent); background: var(--accent-pale); }
 .loc-notes::placeholder { font-style: italic; }
+
+/* ── Choice dialog (e.g. stored answers when a new batch is uploaded) ── */
+#choice-overlay {
+  position: fixed; inset: 0; z-index: 300;
+  background: rgba(0,0,0,0.45);
+  display: flex; align-items: center; justify-content: center;
+}
+#choice-card {
+  background: #fff; border-radius: 10px; padding: 28px 32px;
+  width: 460px; box-shadow: 0 24px 64px rgba(0,0,0,0.35);
+  font-size: 10pt; line-height: 1.6; color: var(--ink);
+}
+#choice-card .choice-title { font-weight: 700; color: var(--accent); font-size: 11.5pt; margin-bottom: 10px; }
+#choice-card p { margin-bottom: 10px; }
+#choice-card .choice-btns { display: flex; gap: 10px; margin-top: 18px; }
+#choice-card button {
+  flex: 1; padding: 10px; border-radius: 5px; cursor: pointer;
+  font-family: var(--sans); font-size: 10pt; font-weight: 700;
+}
+#choice-card .choice-remove { background: var(--warn-bg); color: var(--warn-dark); border: 1px solid #e8a07a; }
+#choice-card .choice-keep { background: var(--accent); color: #fff; border: 1px solid var(--accent); }
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
@@ -973,11 +994,65 @@ async function downloadBackup() {
   }, i * 300));
 }
 
+// A dialog with one button per option; resolves with the chosen option's value
+function askChoice(title, html, options) {
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.id = 'choice-overlay';
+    overlay.innerHTML = `<div id="choice-card"><div class="choice-title">${title}</div>${html}
+      <div class="choice-btns">${options.map((o, i) => `<button type="button" class="${o.cls || ''}" data-i="${i}">${o.label}</button>`).join('')}</div></div>`;
+    overlay.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      overlay.remove();
+      resolve(options[+b.dataset.i].value);
+    }));
+    document.body.appendChild(overlay);
+  });
+}
+
+// A batch file from GENERATE_BATCH.R holds only each paper's details (meta_*);
+// a backup also holds answers
+const RECORD_INFO_KEYS = ['coder_id', 'paper_id', 'paper_title'];
+function isBatchFile(file) {
+  return Array.isArray(file.records) && file.records.every(r =>
+    Object.keys(r || {}).every(k => RECORD_INFO_KEYS.includes(k) || k.startsWith('meta_')));
+}
+function hasAnswers(data) {
+  return Object.entries(data).some(([k, v]) =>
+    !k.startsWith('meta_') && (!k.startsWith('_') || k === '_complete') &&
+    v !== '' && v !== null && v !== undefined && v !== false);
+}
+// The loaded papers with answers or a screenshot saved in this browser (e.g.
+// coded in an earlier batch with the same papers): { paperId: [screenshot
+// keys] }. A screenshot saved by an older version under the paper number
+// counts only if it is about the same paper (same DOI), as in restoreShots.
+async function papersWithStoredAnswers() {
+  const shots = {};
+  try {
+    const keys = await shotDbRun('readonly', st => st.getAllKeys());
+    const values = await shotDbRun('readonly', st => st.getAll());
+    keys.forEach((k, i) => { shots[k] = values[i]; });
+  } catch (e) {}
+  const found = {};
+  papers.forEach(p => {
+    const key = storageKey(p.id), doi = paperDoi(p.id);
+    const shotKeys = [key, p.id].filter(k => shots[k] && shots[k].src &&
+      (k === key || (shots[k].doi && doiKey(shots[k].doi) === doi)));
+    if (hasAnswers(loadData(p.id)) || shotKeys.length) found[p.id] = shotKeys;
+  });
+  return found;
+}
+function removeStoredAnswers(paperId, shotKeys) {
+  try { localStorage.removeItem(storageKey(paperId)); } catch (e) {}
+  if (shotKeys.length) shotDbRun('readwrite', st => { shotKeys.forEach(k => st.delete(k)); }).catch(() => {});
+  delete store[paperId];
+}
+
 function restoreFromBackup(input) {
   const file = input.files[0];
   if (!file) return;
+  input.value = '';   // so the same file can be chosen again
   const reader = new FileReader();
-  reader.onload = e => {
+  reader.onload = async e => {
     try {
       const backup = JSON.parse(e.target.result);
       if (backup.papers) {
@@ -988,6 +1063,24 @@ function restoreFromBackup(input) {
         savePapers();
         // Another batch: its paper numbers may belong to other papers
         Object.keys(store).forEach(k => delete store[k]);
+      }
+      // A new batch file with papers that already have answers in this browser
+      // (same DOI, e.g. from a pilot): the coder decides whether to start them
+      // empty. A backup always keeps the stored answers (see below).
+      if (backup.papers && isBatchFile(backup)) {
+        const found = await papersWithStoredAnswers();
+        const stored = Object.keys(found);
+        if (stored.length) {
+          const n = papers.length;
+          const choice = await askChoice('This browser already has answers for some of these papers',
+            `<p>${stored.length} of the ${n} paper${n !== 1 ? 's' : ''} in this batch (${stored.join(', ')}) already have answers stored in this browser, for example from an earlier batch or a pilot with the same papers.</p>
+            <p><b>Remove stored answers</b>: these papers start empty. The stored answers and screenshots are deleted from this browser; this cannot be undone.</p>
+            <p><b>Keep stored answers</b>: these papers open with the stored answers.</p>
+            <p>If you may still need the stored answers, choose <b>Keep stored answers</b>, click Start and use <b>Download backup</b> first. Then upload this batch file again.</p>`,
+            [{ label: 'Remove stored answers', value: 'remove', cls: 'choice-remove' },
+             { label: 'Keep stored answers', value: 'keep', cls: 'choice-keep' }]);
+          if (choice === 'remove') stored.forEach(id => removeStoredAnswers(id, found[id]));
+        }
       }
       if (backup.records) {
         backup.records.forEach(r => {
@@ -1006,7 +1099,7 @@ function restoreFromBackup(input) {
       }
       const n = papers.length;
       document.getElementById('login-note').textContent =
-        `Backup restored (${n} paper${n !== 1 ? 's' : ''}). Click Start to continue.`;
+        `${isBatchFile(backup) ? 'Batch loaded' : 'Backup restored'} (${n} paper${n !== 1 ? 's' : ''}). Click Start to continue.`;
     } catch(err) {
       alert('Could not read this file. Make sure it is a backup downloaded from this app.');
     }
