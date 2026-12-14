@@ -1,0 +1,9 @@
+# Folders renv skips when it looks for the R packages this project uses.
+# They hold data (PDFs, XML, batches) or old files, not the pipeline's code.
+# (Without this file renv reads .gitignore instead, so Batches/ is listed
+# here too.)
+Articles All Records/
+Data Collection Pilot/
+Old files and pilots/
+Pilot3/
+Batches/
