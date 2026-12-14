@@ -1850,9 +1850,11 @@ function buildForm(paperId) {
       </ol>
       <div class="callout info">
         <span class="callout-label">ℹ Important Notes (read carefully)</span>
-        <p>If the paper links to its DOI and describes that supplementary materials are shared at the journal website, please follow this link. If the supplementary materials are behind a paywall and your institution does not provide access, select the third option for Q1: "I am unable to access the journal website or the supplementary materials shared there because of a paywall."</p>
-        <p>Links to OSF may not always work well at the first click. If you are redirected to the wrong OSF page (often the login page), please try clicking the link again.</p>
-        <p>Links in the <em>Links and Keywords Report</em> are extracted automatically from the PDF and are not always shown perfectly (e.g., a link may be cut off, contain extra characters or spaces, or be merged with surrounding text). If a link gives an error, check the link in the paper PDF before concluding that materials are unavailable.</p>
+        <ul>
+          <li>If the paper links to its DOI and describes that supplementary materials are shared at the journal website, please follow this link. If the supplementary materials are behind a paywall and your institution does not provide access, select the third option for Q1: "I am unable to access the journal website or the supplementary materials shared there because of a paywall."</li>
+          <li>Links to OSF may not always work well at the first click. If you are redirected to the wrong OSF page (often the login page), please try clicking the link again.</li>
+          <li>Links in the <em>Links and Keywords Report</em> are extracted automatically from the PDF and are not always shown perfectly (e.g., a link may be cut off, contain extra characters or spaces, or be merged with surrounding text). If a link gives an error, check the link in the paper PDF before concluding that materials are unavailable.</li>
+        </ul>
       </div>`
     )}
 
@@ -1867,7 +1869,9 @@ function buildForm(paperId) {
       `<p>This step is only necessary if the stopping criterion has not been reached. Please take the following steps to make sure that no supplementary materials were missed:</p>
       <ol type="1">
         <li>Open the article on the journal website and check for any supplementary materials shared by the journal.
-          <p style="margin-top:4px">If you cannot access the article page or its supplements because of a paywall (also not through your institution), answer Q1 with the third option ("I am unable to access the journal website or the supplementary materials shared there because of a paywall").</p>
+          <ul>
+            <li>If you cannot access the article page or its supplements because of a paywall (also not through your institution), answer Q1 with the third option ("I am unable to access the journal website or the supplementary materials shared there because of a paywall").</li>
+          </ul>
         </li>
         <li>Open the paper (either on the journal website or by opening the PDF in the <em>Links and Keywords Report</em>) and do an automatic search (<code>Ctrl+F</code> / <code>Cmd+F</code>) for the following keywords: <code>code</code>, <code>script</code>, <code>supplement</code>, <code>appendi</code>.</li>
       </ol>
@@ -2012,9 +2016,12 @@ function buildForm(paperId) {
               <li>only code files (and possibly data files) are shared, without a file that explains them;</li>
               <li>the code is only explained in comments inside the code files;</li>
               <li>the code is only described in the paper itself;</li>
-              <li>a file called "README" is available, but it is empty or does not contain content in line with the previously described points.</li>
+              <li>a file called "README" is available, but it is empty or does not contain content in line with the previously described points.
+                <ul>
+                  <li>(!) a file does not count as a README file if it contains only licensing information, citation information, contact details, or a combination of these even if it is called README.</li>
+                </ul>
+              </li>
             </ul>
-            <p style="margin-top:6px">(!) A file does not count as a README file if it contains only licensing information, citation information, contact details, or a combination of these even if it is called README.</p>
           </div>`
         )}
 
@@ -2033,11 +2040,11 @@ function buildForm(paperId) {
       ${condSection('q4_block', `
         ${instr('How to determine code location and links',
           `<p>Now that you have found code, you will record its location in Q3: where it is stored and a link to it.</p>
-          <p>Indicate whether the code is downloadable from the journal website, from an external repository (e.g., OSF, University-hosted repository, or personal website), or printed as an appendix in the article PDF. Code not hosted on the journal website counts as external repositories. If the code was hard to find, add details in the Notes box (this may help resolve coder discrepancies later).</p>
+          <p>Indicate whether the code is downloadable from the journal website, from an external repository (e.g., OSF, University-hosted repository, or personal website), or printed as an appendix in the article PDF. Code not hosted on the journal website counts as an external repository. If the code was hard to find, add details in the Notes box (this may help finding back the code in a later stage of the project).</p>
           <p>Please link to the location of the code as follows:</p>
           <ul>
             <li><strong>If the code is in a repository:</strong> Link to the most specific folder that still contains everything needed to reproduce the simulations (README, code, data, etc.).</li>
-            <li><strong>If the code is on the journal website or in the article PDF:</strong> Link to the article page using the DOI link from the Links and Keywords Report. Copy and paste this link rather than using the link in your browser's address bar, as that link may be specific to your institution.</li>
+            <li><strong>If the code is on the journal website or in the article PDF:</strong> Link to the article page using the DOI link from the Links and Keywords Report. Copy and paste the link shown in the Links and Keyword Report rather than using the link in your browser's address bar, as that link may be specific to your institution.</li>
           </ul>`
         )}
 
@@ -2501,7 +2508,7 @@ function locRowHTML(prefix, idx) {
         </div>
         <div style="padding-bottom:1px;">${btn}</div>
       </div>
-      <div style="font-size:8pt;font-weight:600;color:var(--ink-muted);margin:4px 0 6px;">Link to code: As given in the paper, or the article/journal page if the code is hosted there.</div>
+      ${prefix === 'q8' ? `<div style="font-size:8pt;font-weight:600;color:var(--ink-muted);margin:4px 0 6px;">Link to code: As given in the paper, or the article/journal page if the code is hosted there.</div>` : '<div style="margin-bottom:6px;"></div>'}
       <div>
         <label style="${FIELD_LABEL}">Notes</label>
         <textarea class="notes-area loc-notes" data-key="${prefix}_notes_${idx}" placeholder="Notes on location of the code." oninput="triggerSave()" rows="2" style="width:100%;"></textarea>
