@@ -23,7 +23,6 @@ Generate-Code-Availability-Protocol/
 │   └── report_template.qmd             # Links-and-keywords report template, rendered per batch by step 3
 │
 ├── index.html                          # Coder-facing protocol app (copied into each batch folder). A coder should open this file to start coding papers from their batch.
-├── Protocol_instructions.docx          # Printable Word version of the protocol instructions (not put in the batches: send it to the coders yourself). Snapshot of index.html: regenerate when the instructions change.
 ├── reconcile.html                      # For you, not the coders: compares the coders' backups and lets you resolve discrepancies (Step 5)
 │
 ├── all_articles_metadata.bib           # PROVIDE: BibTeX export (e.g. from Zotero) = input to step 2
@@ -184,7 +183,7 @@ Run from `GENERATE_BATCH.R`, once per coder in `batches`, with that coder's pape
 | `support_file.html` | `R/report_template.qmd` rendered and filtered to just this batch — links and keyword contexts, with working links to the PDFs in `pdfs/` |
 | `pdfs/<doi_no_slash>.pdf` | only the batch's PDFs, flattened out of the nested corpus |
 
-…plus `Batches/<batch_name>_<coder_id>_<first IDs>_<n>.zip` of that folder (`Batches/` is gitignored). The Word instructions (`Protocol_instructions.docx`) are not included: send them to the coders together with the batch.
+…plus `Batches/<batch_name>_<coder_id>_<first IDs>_<n>.zip` of that folder (`Batches/` is gitignored). The Word instructions are not included, and are not in this repository: send them to the coders together with the batch.
 
 The name gives the batch name (`batch_name` in `GENERATE_BATCH.R`, e.g. `Phase1`; left out when it is `""`), the coder, the first paper of each run of consecutive paper numbers, and the number of papers: with `batch_name <- "Phase1"`, a batch with P001–P020 and P061–P080 is `Phase1_Anouk_P001_P061_40`, a batch with P001–P015 is `Phase1_CoderAB_P001_15`. (A range like `P001-P080` would suggest that the batch holds all 80 papers.)
 
@@ -200,7 +199,7 @@ Re-running with the same `batch_name`, `coder_id` and range overwrites that batc
 
 ## Step 4 — Deliver to the coder
 
-Send the `.zip` (or the folder), together with the Word instructions (`Protocol_instructions.docx`), which are not in the batch. The coder:
+Send the `.zip` (or the folder), together with the Word instructions, which are not in the batch or in this repository. The coder:
 
 1.  Unzips it and opens `index.html` in a browser.
 2.  On the login screen, uploads `papers_batch_<coder_id>.json` ("Upload batch file (.json)"). The papers get exactly what is in the uploaded file, whether it is a new batch file or a backup. If the browser has other answers stored for some of these papers (same DOI), the coder is asked first: **Use only the file** deletes those answers and their screenshots from the browser, **Cancel** changes nothing, and the stored answers can be downloaded before choosing.
