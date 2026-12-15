@@ -332,7 +332,6 @@ table.answers td.none { color: var(--ink-muted); font-style: italic; background:
   table.answers th { width: 90px; }
 }
 </style>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
 <body>
 
@@ -915,6 +914,29 @@ function saveFile(key, value, bytes) {
   savedBytes[key] = bytes || 0;
   pendingWrites.push(dbRun('readwrite', st => st.put(value, key)).catch(dbFailedOnce));
 }
+// Stores a value with a file ({ ..., blob }) and returns the stored copy of the
+// file. Used for screenshots and PDFs, one after the other: 100 papers are
+// hundreds of MB, which the browser refuses when offered all at once, and the
+// stored copy does not take up memory.
+async function storeFile(key, value) {
+  savedBytes[key] = value.blob.size;
+  if (dbFailed) return value.blob;
+  try {
+    await dbRun('readwrite', st => st.put(value, key));
+    return (await dbRun('readonly', st => st.get(key))).blob;
+  } catch (e) { dbFailedOnce(e); return value.blob; }
+}
+// Addresses for images and links to stored files, and the file behind an address
+const urlFiles = new Map();
+function fileUrl(blob) {
+  const url = URL.createObjectURL(blob);
+  urlFiles.set(url, blob);
+  return url;
+}
+function dropUrl(url) {
+  URL.revokeObjectURL(url);
+  urlFiles.delete(url);
+}
 function deleteFiles(keys) {
   keys.forEach(k => delete savedBytes[k]);
   if (!dbFailed && keys.length) dbRun('readwrite', st => { keys.forEach(k => st.delete(k)); }).catch(() => {});
@@ -938,13 +960,13 @@ async function restoreSavedFiles() {
     const v = values[i];
     if (!v) return;
     if (v.kind === 'shot') {
-      (shots[v.pid] = shots[v.pid] || {})[v.cid] = URL.createObjectURL(v.blob);
+      (shots[v.pid] = shots[v.pid] || {})[v.cid] = fileUrl(v.blob);
       savedBytes[key] = v.blob.size;
     } else if (v.kind === 'report') {
       addReport(v.name, v.html, v.coder, false);
       savedBytes[key] = v.html.length;
     } else if (v.kind === 'pdf') {
-      pdfs[v.name] = URL.createObjectURL(v.blob);
+      pdfs[v.name] = fileUrl(v.blob);
       savedBytes[key] = v.blob.size;
     } else if (v.kind === 'assets') Object.assign(assets, v.assets);
     else if (v.kind === 'kit') kit[v.name] = { blob: v.blob, from: v.from };
@@ -1053,7 +1075,7 @@ const assetsOf = cid => assets[cid] || (assets[cid] = { shots: 0, reportPapers: 
 // (or, from older versions of the protocol, <paper number>_<coder>_...).
 // Returns the coder ID, or null when the name does not match a loaded coder
 // and paper.
-function addScreenshot(name, blob) {
+async function addScreenshot(name, readBlob) {
   const safe = safeName;
   const m = baseName(name).match(/^(.+)_ITR_screenshot\.(png|jpe?g|gif|webp|bmp)$/i);
   if (!m) return null;
@@ -1069,12 +1091,11 @@ function addScreenshot(name, blob) {
     || Object.keys(recs).find(k => recs[k]._paper_id === prefix);
   if (!pid) return null;
   const type = 'image/' + (m[2].toLowerCase() === 'jpg' ? 'jpeg' : m[2].toLowerCase());
+  const blob = await storeFile(`shot|${pid}|${cid}`, { kind: 'shot', pid, cid, blob: new Blob([await readBlob()], { type }) });
   const shotsOf = shots[pid] = shots[pid] || {};
   if (!shotsOf[cid]) assetsOf(cid).shots++;
-  else URL.revokeObjectURL(shotsOf[cid]);
-  const img = new Blob([blob], { type });
-  shotsOf[cid] = URL.createObjectURL(img);
-  saveFile(`shot|${pid}|${cid}`, { kind: 'shot', pid, cid, blob: img }, img.size);
+  else dropUrl(shotsOf[cid]);
+  shotsOf[cid] = fileUrl(blob);
   return cid;
 }
 
@@ -1083,9 +1104,9 @@ async function addScreenshotZip(zip) {
   let n = 0; const skipped = [];
   for (const f of Object.values(zip.files)) {
     if (f.dir || isJunk(f.name)) continue;
-    if (IMAGE_RE.test(f.name)) { if (addScreenshot(f.name, await f.async('blob'))) n++; else skipped.push(baseName(f.name)); }
+    if (IMAGE_RE.test(f.name)) { if (await addScreenshot(f.name, () => f.async('blob'))) n++; else skipped.push(baseName(f.name)); }
     else if (/\.zip$/i.test(f.name)) {
-      try { const [m, s] = await addScreenshotZip(await JSZip.loadAsync(await f.async('blob'))); n += m; skipped.push(...s); } catch (e) {}
+      try { const [m, s] = await addScreenshotZip(await openZip(await f.async('blob'))); n += m; skipped.push(...s); } catch (e) {}
     }
   }
   return [n, skipped];
@@ -1094,11 +1115,10 @@ const skippedNote = skipped => skipped.length
   ? `; ${skipped.length} image${skipped.length !== 1 ? 's' : ''} skipped because the name is not <paper>_<coder>_ITR_screenshot or the coder's backup is not loaded (e.g. ${skipped.slice(0, 2).join(', ')})` : '';
 
 async function loadScreenshotZips(files) {
-  if (typeof JSZip === 'undefined') { alert('The ZIP library could not be loaded (no internet connection?).'); return; }
   ui.log = [];
   for (const file of files) {
     let zip;
-    try { zip = await JSZip.loadAsync(file); }
+    try { zip = await openZip(file); }
     catch (e) { ui.log.push(['warn', `${file.name}: not a valid ZIP file — skipped.`]); continue; }
     const [n, skipped] = await addScreenshotZip(zip);
     ui.log.push([n ? 'ok' : 'warn', `${file.name}: ${n} screenshot${n !== 1 ? 's' : ''} loaded${skippedNote(skipped)}`]);
@@ -1133,11 +1153,10 @@ function addReport(name, html, coder, save = true) {
 // screenshots (a ZIP or loose images), the Links and Keywords Report
 // (support_file.html) and the PDFs. Folders inside the ZIP do not matter.
 async function loadPackages(files) {
-  if (typeof JSZip === 'undefined') { alert('The ZIP library could not be loaded (no internet connection?).'); return; }
   ui.log = [];
   for (const file of files) {
     let zip;
-    try { zip = await JSZip.loadAsync(file); }
+    try { zip = await openZip(file); }
     catch (e) { ui.log.push(['warn', `${file.name}: not a valid ZIP file — skipped.`]); continue; }
     const entries = Object.values(zip.files).filter(f => !f.dir && !isJunk(f.name));
 
@@ -1167,10 +1186,8 @@ async function loadPackages(files) {
     let nPdf = 0;
     for (const f of entries.filter(f => /\.pdf$/i.test(f.name))) {
       const key = baseName(f.name).toLowerCase();
-      if (pdfs[key]) URL.revokeObjectURL(pdfs[key]);
-      const pdf = new Blob([await f.async('blob')], { type: 'application/pdf' });
-      pdfs[key] = URL.createObjectURL(pdf);
-      saveFile(`pdf|${key}`, { kind: 'pdf', name: key, blob: pdf }, pdf.size);
+      if (pdfs[key]) dropUrl(pdfs[key]);
+      pdfs[key] = fileUrl(await storeFile(`pdf|${key}`, { kind: 'pdf', name: key, blob: new Blob([await f.async('blob')], { type: 'application/pdf' }) }));
       nPdf++;
     }
     if (cids[0]) assetsOf(cids[0]).pdfs = Math.max(assetsOf(cids[0]).pdfs, nPdf);
@@ -1198,17 +1215,51 @@ function reportFor(a) {
 const pdfFor = a => { const k = doiKey(a.meta.meta_doi); return k ? pdfs[k.replace(/\//g, '') + '.pdf'] : null; };
 
 // The report as a page showing only this paper's section (as index.html
-// does), with its "Open PDF" links pointing to the PDFs from the ZIP files
+// does), with its "Open PDF" links opening the PDFs from the ZIP files
 function reportPage(rep, sectionId) {
   const css = `<style>section.level2:not([id="${sectionId.replace(/["\\]/g, '\\$&')}"]) { display: none !important; }
     #quarto-margin-sidebar { display: none !important; }</style>`;
-  const html = rep.html.replace(/href="pdfs\/([^"]+)"/g, (m, n) => {
-    const url = pdfs[decodeURIComponent(n).toLowerCase()];
-    return url ? `href="${url}"` : m;
-  });
+  const html = withPdfLinks(rep.html);
   const i = html.search(/<\/head>/i);
   return i >= 0 ? html.slice(0, i) + css + html.slice(i) : css + html;
 }
+
+// The PDF for a link in the report, from the uploaded ZIP files
+const reportPdf = name => pdfs[name] ? urlFiles.get(pdfs[name]) : null;
+
+// ── PDF links in the report ──
+// The same code in index.html and reconcile.html. The report is a page of its
+// own, and when this page is opened as a local file (file://) the browser does
+// not let the report open files that belong to this page. So a script added to
+// the report asks for the PDFs its "Open PDF" links (pdfs/<name>.pdf) point to,
+// and makes the links open those itself. This also works in "Open in new tab".
+const REPORT_PDF_SCRIPT = `<script>
+// The report's own scripts use localStorage, which the browser blocks here
+try { localStorage; } catch (e) {
+  Object.defineProperty(window, 'localStorage', { value: { getItem: function () { return null; }, setItem: function () {}, removeItem: function () {} } });
+}
+addEventListener('load', function () {
+  var links = [].filter.call(document.querySelectorAll('a[href^="pdfs/"]'), function (a) {
+    a.dataset.pdf = decodeURIComponent(a.getAttribute('href').slice(5)).toLowerCase(); return true;
+  });
+  addEventListener('message', function (e) {
+    if (!e.data || e.data.type !== 'reportPdfs') return;
+    links.forEach(function (a) { var f = e.data.files[a.dataset.pdf]; if (f) a.href = URL.createObjectURL(f); });
+  });
+  var main = parent !== window ? parent : opener;
+  if (main && links.length) main.postMessage({ type: 'askReportPdfs', names: links.map(function (a) { return a.dataset.pdf; }) }, '*');
+});
+<\/script>`;
+function withPdfLinks(html) {
+  // First in the page, so before the report's own scripts
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, head => head + REPORT_PDF_SCRIPT) : REPORT_PDF_SCRIPT + html;
+}
+window.addEventListener('message', e => {
+  if (!e.data || e.data.type !== 'askReportPdfs' || !e.source) return;
+  const files = {};
+  e.data.names.forEach(name => { const pdf = reportPdf(name); if (pdf) files[name] = pdf; });
+  e.source.postMessage({ type: 'reportPdfs', files }, '*');
+});
 
 let reportUrl = null;
 function updateReport(a) {
@@ -1887,7 +1938,7 @@ function download(name, blob) {
   const link = document.createElement('a');
   link.href = url; link.download = name;
   document.body.appendChild(link); link.click(); link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 function progressJson() {
   return JSON.stringify({ type: 'reconciliation', saved: new Date().toISOString(), ...state, version: 2 }, null, 2);
@@ -2049,19 +2100,87 @@ async function exportResults() {
     [`final_answers_${dateStr()}.json`]: buildFinalAnswers(all),
     'reconciliation_progress.json': progressJson(),
   };
-  if (typeof JSZip === 'undefined') {
-    // No ZIP library (offline): download the files one by one
-    Object.entries(files).forEach(([n, c], i) => setTimeout(() => download(n, new Blob([c], { type: n.endsWith('.csv') ? 'text/csv' : 'application/json' })), i * 400));
-    return;
-  }
-  const zip = new JSZip();
-  Object.entries(files).forEach(([n, c]) => zip.file(n, c));
-  download(`reconciliation_results_${dateStr()}.zip`, await zip.generateAsync({ type: 'blob' }));
+  download(`reconciliation_results_${dateStr()}.zip`, await makeZip(Object.entries(files)));
 }
 
 // ══════════════════════════════════════════════════════════════════════
 // Files between the team and the coders
 // ══════════════════════════════════════════════════════════════════════
+// ── ZIP files ──
+// Reading and making ZIPs, the same code in index.html and reconcile.html.
+// Batches can have 100 papers (hundreds of MB), so nothing is unpacked or
+// copied as a whole: files are read from the ZIP one by one, when they are
+// needed, and a new ZIP is joined by the browser from the separate files.
+
+// { files: { path: { name, dir, async('blob' | 'string') } }, file(path) }.
+// Throws when it is not a (complete) ZIP file.
+async function openZip(file) {
+  const bytes = async (from, to) => new DataView(await file.slice(from, to).arrayBuffer());
+  // The list of files is at the end, followed by a record that says where it starts
+  const tailStart = Math.max(0, file.size - 65557), tail = await bytes(tailStart, file.size);
+  let end = tail.byteLength - 22;
+  while (end >= 0 && tail.getUint32(end, true) !== 0x06054B50) end--;
+  if (end < 0) throw new Error('not a ZIP file');
+  const count = tail.getUint16(end + 10, true), listSize = tail.getUint32(end + 12, true), listStart = tail.getUint32(end + 16, true);
+  if (count === 0xFFFF || listStart === 0xFFFFFFFF) throw new Error('ZIP file is too large');
+  const list = await bytes(listStart, listStart + listSize), files = {};
+  let at = 0;
+  for (let i = 0; i < count; i++) {
+    if (list.getUint32(at, true) !== 0x02014B50) throw new Error('damaged ZIP file');
+    const flags = list.getUint16(at + 8, true), method = list.getUint16(at + 10, true), size = list.getUint32(at + 20, true);
+    const nameLength = list.getUint16(at + 28, true), offset = list.getUint32(at + 42, true);
+    const name = new TextDecoder().decode(new Uint8Array(list.buffer, at + 46, nameLength)).replace(/\\/g, '/');
+    at += 46 + nameLength + list.getUint16(at + 30, true) + list.getUint16(at + 32, true);
+    const blob = async () => {
+      if (flags & 1 || ![0, 8].includes(method)) throw new Error('unsupported ZIP file');
+      const head = await bytes(offset, offset + 30), start = offset + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+      const data = file.slice(start, start + size);
+      return method === 0 ? data : new Response(data.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    };
+    files[name] = { name, dir: name.endsWith('/'), async: async type => type === 'string' ? (await blob()).text() : blob() };
+  }
+  return { files, file: name => files[name] || null };
+}
+
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+  for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1;
+  return n;
+});
+function crc32(bytes) {
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+// A ZIP of [path, Blob or text] pairs, without compression: PDFs and
+// screenshots are already compressed
+async function makeZip(files) {
+  const d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  // A header: numbers as [bytes, value], little-endian
+  const header = fields => {
+    const view = new DataView(new ArrayBuffer(fields.reduce((n, [size]) => n + size, 0)));
+    let at = 0;
+    fields.forEach(([size, value]) => { size === 4 ? view.setUint32(at, value, true) : view.setUint16(at, value, true); at += size; });
+    return view.buffer;
+  };
+  const parts = [], list = [];
+  let offset = 0, listSize = 0;
+  for (const [path, content] of files) {
+    const name = new TextEncoder().encode(path), blob = new Blob([content]);
+    const crc = crc32(new Uint8Array(await blob.arrayBuffer()));
+    // Version 2.0, names in UTF-8 (0x0800), stored, time, date, checksum, sizes, name length, no extra field
+    const info = [[2, 20], [2, 0x0800], [2, 0], [2, time], [2, date], [4, crc], [4, blob.size], [4, blob.size], [2, name.length], [2, 0]];
+    parts.push(header([[4, 0x04034B50], ...info]), name, blob);
+    list.push(header([[4, 0x02014B50], [2, 20], ...info, [2, 0], [2, 0], [2, 0], [4, 0], [4, offset]]), name);
+    offset += 30 + name.length + blob.size;
+    listSize += 46 + name.length;
+  }
+  if (offset + listSize >= 0xFFFFFFFF) throw new Error('too large for a ZIP file');
+  const end = header([[4, 0x06054B50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, listSize], [4, offset], [2, 0]]);
+  return new Blob([...parts, ...list, end], { type: 'application/zip' });
+}
+
 function addKit(name, blob, from) {
   kit[name] = { blob, from };
   saveFile(`kit|${name}`, { kind: 'kit', name, blob, from }, blob.size);
@@ -2086,37 +2205,35 @@ async function buildHandoff(step, pair, pids, created, covers) {
     [1, 2].forEach(k => { if (k <= step && d.stages && d.stages[k] && Object.keys(d.stages[k]).length) stages[k] = d.stages[k]; });
     decisions[pid] = { items, stages };
   });
-  const zip = new JSZip();
-  const repFiles = [];
+  const files = [], repFiles = [];
   reports.filter(r => pids.some(pid => r.sections[pid])).forEach((r, i) => {
     const path = `reports/${i + 1}_${safeName(r.coder || 'report')}_${r.name}`;
-    zip.file(path, r.html);
+    files.push([path, r.html]);
     repFiles.push({ path, name: r.name, coder: r.coder });
   });
   for (const pid of pids) {
     for (const [c, url] of Object.entries(shots[pid] || {})) {
       if (!coders[c]) continue;
-      const blob = await (await fetch(url)).blob();
+      const blob = urlFiles.get(url);
       const ext = ((blob.type || '').split('/')[1] || 'png').replace('jpeg', 'jpg');
-      zip.file(`screenshots/${safeName(pid.replace(/\//g, ''))}_${safeName(c)}_ITR_screenshot.${ext}`, blob);
+      files.push([`screenshots/${safeName(pid.replace(/\//g, ''))}_${safeName(c)}_ITR_screenshot.${ext}`, blob]);
     }
     const key = pid.replace(/\//g, '') + '.pdf';
-    if (pdfs[key]) zip.file(`pdfs/${key}`, await (await fetch(pdfs[key])).blob());
+    if (pdfs[key]) files.push([`pdfs/${key}`, urlFiles.get(pdfs[key])]);
   }
-  zip.file('reconcile.json', JSON.stringify({ type: 'reconciliation-handoff', version: 2, step, pair, covers: covers || '', team: state.round ? state.round.team : state.resolver_id,
-    created: created || new Date().toISOString(), saved: new Date().toISOString(), papers: pids, coders, decisions, reports: repFiles }));
-  return zip.generateAsync({ type: 'blob' });
+  files.push(['reconcile.json', JSON.stringify({ type: 'reconciliation-handoff', version: 2, step, pair, covers: covers || '', team: state.round ? state.round.team : state.resolver_id,
+    created: created || new Date().toISOString(), saved: new Date().toISOString(), papers: pids, coders, decisions, reports: repFiles })]);
+  return makeZip(files);
 }
 async function readHandoff(file) {
-  const zip = await JSZip.loadAsync(file);
-  const f = zip.file('reconcile.json') || zip.file(/(^|\/)reconcile\.json$/)[0];
+  const zip = await openZip(file);
+  const f = Object.values(zip.files).find(x => /(^|\/)reconcile\.json$/.test(x.name));
   const data = f ? JSON.parse(await f.async('string')) : null;
   return data && data.type === 'reconciliation-handoff' ? { zip, data } : null;
 }
 
 // Team: the file for coder 1 of a pair (all their papers still with coder 1)
 async function downloadCoder1File(key) {
-  if (typeof JSZip === 'undefined') { alert('The ZIP library could not be loaded (no internet connection?).'); return; }
   const all = analyseAll();
   const list = all.filter(a => a.asg.key === key && a.status === 'open' && a.stage === 1);
   if (!list.length) return;
@@ -2137,7 +2254,6 @@ async function downloadCoder1File(key) {
 // Team: the files coder 1 (step 2) and coder 2 (step 3) send back
 async function importHandoffs(files) {
   ui.log = [];
-  if (typeof JSZip === 'undefined') { alert('The ZIP library could not be loaded (no internet connection?).'); return; }
   for (const file of files) {
     let h = null;
     try { h = await readHandoff(file); } catch (e) {}
@@ -2179,13 +2295,12 @@ async function importHandoffs(files) {
 // makes (so without the Word instructions): index.html, the batch file (papers and their
 // metadata), the Links and Keywords Report of their papers and the PDFs
 async function downloadThirdBatch(coder) {
-  if (typeof JSZip === 'undefined') { alert('The ZIP library could not be loaded (no internet connection?).'); return; }
   if (!kit['index.html']) { alert('No index.html is loaded. Upload it under "Use another index.html" first.'); return; }
   const list = analyseAll().filter(a => a.status === 'third' && (a.dec.third || {}).coder === coder);
   if (!list.length) return;
   const folder = `${safeName(coder)}_3rd-coder`;
-  const zip = new JSZip(), dir = zip.folder(folder);
-  dir.file('index.html', kit['index.html'].blob);
+  const files = [], add = (path, content) => files.push([`${folder}/${path}`, content]);
+  add('index.html', kit['index.html'].blob);
   const now = new Date().toISOString(), used = new Set(), papers = [], records = [], noPdf = [];
   for (const a of list) {
     const m = a.meta;
@@ -2197,13 +2312,13 @@ async function downloadThirdBatch(coder) {
     records.push({ coder_id: coder, paper_id: id, paper_title: label, meta_id: id, meta_year: m.meta_year || '', meta_authors: m.meta_authors || '',
       meta_title: m.meta_title || '', meta_journal: m.meta_journal || '', meta_doi: m.meta_doi || '', meta_reproducer: '', meta_date: '' });
     const pdf = pdfFor(a);
-    if (pdf) dir.file(`pdfs/${String(m.meta_doi).trim().replace(/\//g, '')}.pdf`, await (await fetch(pdf)).blob());
+    if (pdf) add(`pdfs/${String(m.meta_doi).trim().replace(/\//g, '')}.pdf`, urlFiles.get(pdf));
     else noPdf.push(id);
   }
-  dir.file(`papers_batch_${safeName(coder)}.json`, JSON.stringify({ coder_id: coder, exported: now, papers, records }, null, 2));
+  add(`papers_batch_${safeName(coder)}.json`, JSON.stringify({ coder_id: coder, exported: now, papers, records }, null, 2));
   const support = supportFileFor(list.map(a => a.pid));
-  if (support.html) dir.file('support_file.html', support.html);
-  download(`${folder}_${dateStr()}.zip`, await zip.generateAsync({ type: 'blob' }));
+  if (support.html) add('support_file.html', support.html);
+  download(`${folder}_${dateStr()}.zip`, await makeZip(files));
   list.forEach(a => { getDec(a.pid).third = { ...(a.dec.third || {}), coder, sent: now }; });
   persist();
   renderAll();
@@ -2248,7 +2363,6 @@ async function loadKitFiles(files) {
 // data and file storage, so the team's work in this browser stays as it is.
 async function openHandoffFile(file, asRole, typedId) {
   const fail = msg => { ui.startMsg = ['warn', msg]; renderStart(); return false; };
-  if (typeof JSZip === 'undefined') return fail('The ZIP library could not be loaded (no internet connection?).');
   let h = null;
   try { h = await readHandoff(file); } catch (e) {}
   if (!h) return fail(`${file.name} is not a reconciliation file (rec_<coder 1>-<coder 2>_<papers>_<step1-coder1 or step2-coder2>_<date>.zip).`);
@@ -2288,9 +2402,7 @@ async function openHandoffFile(file, asRole, typedId) {
   for (const f of Object.values(zip.files)) {
     if (f.dir || !/\.pdf$/i.test(f.name)) continue;
     const key = baseName(f.name).toLowerCase();
-    const pdf = new Blob([await f.async('blob')], { type: 'application/pdf' });
-    pdfs[key] = URL.createObjectURL(pdf);
-    saveFile(`pdf|${key}`, { kind: 'pdf', name: key, blob: pdf }, pdf.size);
+    pdfs[key] = fileUrl(await storeFile(`pdf|${key}`, { kind: 'pdf', name: key, blob: new Blob([await f.async('blob')], { type: 'application/pdf' }) }));
   }
   await flushWrites();
   persist();
@@ -2302,7 +2414,6 @@ async function openHandoffFile(file, asRole, typedId) {
 async function downloadForTeam() {
   const v = state.round;
   if (!v) return;
-  if (typeof JSZip === 'undefined') { alert('The ZIP library could not be loaded (no internet connection?).'); return; }
   const todo = analyseAll().filter(a => v.papers.includes(a.pid)).reduce((n, a) => n + a.todo.length, 0);
   const next = v.stage === 1 ? 'coder 2' : 'the team';
   if (todo && !confirm(`${todo} item${todo !== 1 ? 's are' : ' is'} not answered yet. ${todo !== 1 ? 'They go' : 'It goes'} to ${next} as if you don't know. Download the file anyway?`)) return;
@@ -2453,7 +2564,7 @@ document.addEventListener('click', e => {
       if (confirm(`Remove all answers, screenshots and the report of ${t.dataset.coder}? Your decisions are kept, but items that depended on this coder's answers will need to be checked again. (PDFs are kept: they are the same for every coder.)`)) {
         const cid = t.dataset.coder;
         delete state.coders[cid];
-        Object.values(shots).forEach(s => { if (s[cid]) { URL.revokeObjectURL(s[cid]); delete s[cid]; } });
+        Object.values(shots).forEach(s => { if (s[cid]) { dropUrl(s[cid]); delete s[cid]; } });
         for (let i = reports.length - 1; i >= 0; i--) if (reports[i].coder === cid) reports.splice(i, 1);
         delete assets[cid];
         deleteFiles(Object.keys(savedBytes).filter(k => k.startsWith('shot|') && k.endsWith('|' + cid) || k.startsWith(`report|${cid}|`)));
@@ -2481,9 +2592,9 @@ document.addEventListener('click', e => {
       if (confirm('Remove all loaded coder files (answers, screenshots, reports and PDFs) and ALL your decisions from this browser? Save progress first if you want to keep your decisions.')) {
         state = { version: 2, resolver_id: state.resolver_id, coders: {}, decisions: {}, pairs: {} };
         Object.keys(kit).forEach(k => delete kit[k]);
-        Object.values(shots).forEach(s => Object.values(s).forEach(u => URL.revokeObjectURL(u)));
+        Object.values(shots).forEach(s => Object.values(s).forEach(dropUrl));
         Object.keys(shots).forEach(k => delete shots[k]);
-        Object.values(pdfs).forEach(u => URL.revokeObjectURL(u));
+        Object.values(pdfs).forEach(dropUrl);
         Object.keys(pdfs).forEach(k => delete pdfs[k]);
         reports.length = 0;
         Object.keys(assets).forEach(k => delete assets[k]);

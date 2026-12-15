@@ -253,6 +253,8 @@ input.req-error, select.req-error { border-color: #e53e3e !important; background
 }
 #ref-newtab-btn:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
 #ref-iframe { flex: 1; border: none; width: 100%; zoom: 0.85; }
+#ref-missing { padding: 8px 14px; font-size: 8.5pt; color: var(--ink-muted); border-bottom: 1px solid var(--accent-light); flex-shrink: 0; }
+#ref-missing button { background: none; border: none; padding: 0; font: inherit; color: var(--accent-mid); text-decoration: underline; cursor: pointer; }
 
 /* -- Scroll area ------------------------------------------------------------------ */
 #content-area-wrap {
@@ -618,6 +620,12 @@ code { font-family: var(--mono); font-size: 8.5pt; background: #ededea; padding:
   font-size: 9pt; color: var(--ink-muted); cursor: pointer;
   transition: all 0.15s;
 }
+.login-folder { margin: 8px 0 0; font-size: 8pt; color: var(--ink-muted); text-align: center; }
+/* #login-card in the selector: it has its own style for labels */
+#login-card .login-folder label {
+  display: inline; margin: 0; font-size: inherit; font-weight: 600; letter-spacing: 0; text-transform: none;
+  color: var(--accent-mid); text-decoration: underline; cursor: pointer;
+}
 .login-upload-label:hover { border-color: var(--accent-mid); color: var(--accent); background: var(--accent-pale); }
 .loc-notes::placeholder { font-style: italic; }
 
@@ -644,8 +652,8 @@ code { font-family: var(--mono); font-size: 8.5pt; background: #ededea; padding:
 #choice-card .choice-remove { background: var(--warn-bg); color: var(--warn-dark); border: 1px solid #e8a07a; }
 #choice-card .choice-link { background: none; border: none; padding: 0; font: inherit; color: var(--accent-mid); text-decoration: underline; cursor: pointer; }
 #choice-card .choice-keep { background: var(--accent); color: #fff; border: 1px solid var(--accent); }
+#choice-card .choice-neutral { background: #fff; color: var(--accent); border: 1px solid var(--accent); }
 </style>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
 <body>
 
@@ -657,20 +665,22 @@ code { font-family: var(--mono); font-size: 8.5pt; background: #ededea; padding:
     <label for="login-coder-id">Your Coder ID</label>
     <input id="login-coder-id" placeholder="e.g. coder01" autocomplete="off" />
     <div id="login-batch-section">
-      <p id="login-batch-msg" style="margin:14px 0 10px;font-size:8.5pt;color:var(--ink-muted);line-height:1.6;text-align:center;">Before continuing, please upload the paper batch that was provided to you by the project manager. This is the file in your folder with a .JSON extension.</p>
+      <p id="login-batch-msg" style="margin:14px 0 10px;font-size:8.5pt;color:var(--ink-muted);line-height:1.6;text-align:center;">Before continuing, please upload the ZIP file with your batch that you received from the project manager. To continue your work on another computer, upload your latest backup (.zip) instead.</p>
       <label class="login-upload-label">
-        📂 Upload batch file (.json)
-        <input type="file" accept=".json" style="display:none" onchange="restoreFromBackup(this)">
+        📦 Upload batch or backup (.zip)
+        <input type="file" accept=".zip,.json" multiple style="display:none" onchange="restoreFromBackup(this)">
       </label>
+      <p class="login-folder">No ZIP file? <label>Choose your batch folder<input type="file" webkitdirectory style="display:none" onchange="restoreFromBackup(this)"></label></p>
     </div>
     <p id="login-note">Your progress is saved automatically in this browser. You can close and return anytime.</p>
     <button id="login-btn" onclick="startSession()">Start →</button>
     <div id="login-restore-section" style="display:none">
-      <div class="login-divider">resuming on a new device? restore a backup</div>
+      <div class="login-divider">new batch, or a backup from another computer?</div>
       <label class="login-upload-label">
-        📂 Upload backup file (.json)
-        <input type="file" accept=".json" style="display:none" onchange="restoreFromBackup(this)">
+        📦 Upload batch or backup (.zip)
+        <input type="file" accept=".zip,.json" multiple style="display:none" onchange="restoreFromBackup(this)">
       </label>
+      <p class="login-folder">No ZIP file? <label>Choose your batch folder<input type="file" webkitdirectory style="display:none" onchange="restoreFromBackup(this)"></label></p>
     </div>
   </div>
 </div>
@@ -728,7 +738,8 @@ code { font-family: var(--mono); font-size: 8.5pt; background: #ededea; padding:
           <span>📋 Links and Keyword Report</span>
           <button id="ref-newtab-btn" onclick="openRefInTab()">↗ Open in new tab</button>
         </div>
-        <iframe id="ref-iframe" src="support_file.html"></iframe>
+        <div id="ref-missing" style="display:none">Is the report missing, or do the PDFs not open? <button type="button" onclick="addReportFiles()">Add your batch ZIP</button></div>
+        <iframe id="ref-iframe"></iframe>
       </div>
     </div> <!-- /#work-area -->
   </div> <!-- /#main -->
@@ -773,33 +784,37 @@ function saveData(paperId, data) {
     const { _screenshot, ...forStorage } = store[paperId];
     localStorage.setItem(storageKey(paperId), JSON.stringify(forStorage));
   } catch(e) {}
-  if ('_screenshot' in data) saveShot(paperId, data._screenshot);
+  // The promise is only needed when saving many screenshots after each other
+  return '_screenshot' in data ? saveShot(paperId, data._screenshot) : undefined;
 }
 
 // Screenshots in the browser's file storage (IndexedDB), which has room for
 // much more than localStorage, under the same key as the answers. If the
 // browser refuses, screenshots are kept while the page is open, as before,
 // and the coder is told to download a backup.
-const SHOT_DB = 'proto_screenshots', SHOT_STORE = 'shots';
-let shotDbPromise = null, shotWarned = false;
-function shotDbRun(mode, fn) {
-  if (!shotDbPromise) shotDbPromise = new Promise((res, rej) => {
-    if (!window.indexedDB) { rej(new Error('IndexedDB is not available')); return; }
-    const req = indexedDB.open(SHOT_DB, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(SHOT_STORE);
-    req.onsuccess = () => res(req.result);
-    req.onerror = () => rej(req.error);
-  });
-  return shotDbPromise.then(db => new Promise((res, rej) => {
-    const tx = db.transaction(SHOT_STORE, mode);
-    const req = fn(tx.objectStore(SHOT_STORE));
-    tx.oncomplete = () => res(req && req.result);
-    tx.onerror = tx.onabort = () => rej(tx.error);
-  }));
+function fileStorage(dbName, storeName) {
+  let dbPromise = null;
+  return (mode, fn) => {
+    if (!dbPromise) dbPromise = new Promise((res, rej) => {
+      if (!window.indexedDB) { rej(new Error('IndexedDB is not available')); return; }
+      const req = indexedDB.open(dbName, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(storeName);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    return dbPromise.then(db => new Promise((res, rej) => {
+      const tx = db.transaction(storeName, mode);
+      const req = fn(tx.objectStore(storeName));
+      tx.oncomplete = () => res(req && req.result);
+      tx.onerror = tx.onabort = () => rej(tx.error);
+    }));
+  };
 }
+const shotDbRun = fileStorage('proto_screenshots', 'shots');
+let shotWarned = false;
 function saveShot(paperId, src) {
   const key = storageKey(paperId);
-  shotDbRun('readwrite', st => src ? st.put({ src, doi: paperDoi(paperId) }, key) : st.delete(key)).catch(() => {
+  return shotDbRun('readwrite', st => src ? st.put({ src, doi: paperDoi(paperId) }, key) : st.delete(key)).catch(() => {
     if (shotWarned || !src) return;
     shotWarned = true;
     alert('Your screenshots could not be saved in this browser. They are kept while this page is open: use "Download backup" before you close it.');
@@ -808,30 +823,36 @@ function saveShot(paperId, src) {
 // Puts the saved screenshots of the batch's papers back (after login, when the
 // papers and their DOIs are known). Screenshots saved by the previous version
 // under the paper number move to the DOI if they belong to the same paper.
+let shotsRestored = Promise.resolve();   // a backup waits for this
 async function restoreShots() {
-  let keys, values;
-  try {
-    keys = await shotDbRun('readonly', st => st.getAllKeys());
-    values = await shotDbRun('readonly', st => st.getAll());
-  } catch (e) { return; }
-  const saved = {};
-  keys.forEach((k, i) => { saved[k] = values[i]; });
-  papers.forEach(p => {
-    const key = storageKey(p.id), doi = paperDoi(p.id);
-    let v = saved[key];
-    const old = saved[p.id];
-    if (!v && key !== p.id && old && old.src && old.doi && doiKey(old.doi) === doi) {
-      v = old;
-      shotDbRun('readwrite', st => { st.put({ src: old.src, doi }, key); st.delete(p.id); }).catch(() => {});
+  // One paper at a time: 100 screenshots at once take a lot of memory
+  for (const p of [...papers]) {
+    if ((store[p.id] || {})._screenshot) continue;
+    const saved = await savedShot(p.id);
+    if (!saved || !papers.some(x => x.id === p.id) || (store[p.id] || {})._screenshot) continue;
+    const key = storageKey(p.id);
+    if (saved.key !== key) {
+      await shotDbRun('readwrite', st => { st.put({ src: saved.src, doi: paperDoi(p.id) }, key); st.delete(saved.key); }).catch(() => {});
     }
-    if (!v || !v.src) return;
-    store[p.id] = { ...loadData(p.id), _screenshot: v.src };
+    store[p.id] = { ...loadData(p.id), _screenshot: saved.src };
     const zone = p.id === activePaperId && document.getElementById('screenshot-zone');
     if (zone && !zone.classList.contains('has-image')) {
       zone.classList.add('has-image');
-      zone.innerHTML = screenshotHasImageHTML(v.src);
+      zone.innerHTML = screenshotHasImageHTML(saved.src);
     }
-  });
+  }
+}
+// The stored screenshot of a paper: { key, src } or null. One saved by an older
+// version under the paper number counts only if it is about the same paper.
+async function savedShot(paperId) {
+  const key = storageKey(paperId), doi = paperDoi(paperId);
+  try {
+    const v = await shotDbRun('readonly', st => st.get(key));
+    if (v && v.src) return { key, src: v.src };
+    const old = key !== paperId && await shotDbRun('readonly', st => st.get(paperId));
+    if (old && old.src && old.doi && doiKey(old.doi) === doi) return { key: paperId, src: old.src };
+  } catch (e) {}
+  return null;
 }
 function loadData(paperId) {
   if (!store[paperId]) {
@@ -942,7 +963,8 @@ function startSession() {
   // Restore papers list from previous session
   loadPapers();
   if (papers.length > 0) renderSidebar();
-  restoreShots();
+  shotsRestored = restoreShots();
+  loadReport();
 
   document.getElementById('login-overlay').style.display = 'none';
 }
@@ -954,47 +976,219 @@ document.getElementById('login-coder-id').addEventListener('keydown', e => {
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
 // Backup — download JSON / restore from JSON
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
-// The backup files are saved to the browser's Downloads folder.
-async function downloadBackup() {
+// A backup is one ZIP, saved to the browser's Downloads folder, with a complete
+// batch folder: the answers (backup_<coder>_<date>.json), screenshots/, and the
+// batch's own files (index.html, support_file.html, pdfs/). It can be uploaded
+// on the login screen, and the project manager can upload it in reconcile.html.
+
+// The batch's own files. A page opened from a folder cannot read the files next
+// to it, so they are taken from the ZIP (or folder) uploaded on the login screen
+// and kept in the browser's file storage: { name: batch folder name, dois:
+// [DOIs of the papers they belong to], files: { path: Blob } }. One batch at a
+// time, like the list of papers.
+const batchDbRun = fileStorage('proto_batch_files', 'files');
+let batchFiles = null;
+// `found` is the result of findBatchFiles. The files are stored one by one, and
+// the stored copies are used from then on, so a large batch does not have to fit
+// in memory. If the browser refuses, they are kept while the page is open.
+async function keepBatchFiles(found) {
+  const files = {};
+  let stored = true;
+  try { await batchDbRun('readwrite', st => st.clear()); } catch (e) { stored = false; }
+  for (const [path, read] of Object.entries(found.files)) {
+    files[path] = await read();
+    if (stored) try {
+      await batchDbRun('readwrite', st => st.put(files[path], path));
+      files[path] = await batchDbRun('readonly', st => st.get(path));
+    } catch (e) { stored = false; }
+  }
+  batchFiles = { name: found.name, dois: found.dois, files };
+  // Last, so a batch that was not stored completely is not used later
+  if (stored) await batchDbRun('readwrite', st => st.put({ name: found.name, dois: found.dois, paths: Object.keys(files) }, 'batch')).catch(() => {});
+  return batchFiles;
+}
+// The batch files for the papers that are loaded, or null
+const paperDois = () => papers.map(p => doiKey(p.doi)).filter(Boolean);
+async function currentBatchFiles() {
+  if (!batchFiles) {
+    try {
+      const batch = await batchDbRun('readonly', st => st.get('batch'));
+      if (batch) {
+        const files = {};
+        for (const path of batch.paths) files[path] = await batchDbRun('readonly', st => st.get(path));
+        batchFiles = { name: batch.name, dois: batch.dois, files };
+      }
+    } catch (e) {}
+  }
+  const dois = paperDois();
+  return batchFiles && dois.length && dois.every(d => batchFiles.dois.includes(d)) ? batchFiles : null;
+}
+
+const fileNameSafe = x => String(x).replace(/[\\/:*?"<>|\s]+/g, '_');
+let withoutBatchFiles = false;   // the coder chose to download without them (asked once)
+
+// `ask`: if the batch's own files are missing, ask for them
+async function downloadBackup(ask = false) {
+  await shotsRestored;
   flushSave();
   const dateStr = new Date().toISOString().slice(0, 10);
-  // Used in file names, so strip characters that aren't allowed there
-  const coderStr = (activeCoderId || 'coder').replace(/[\\/:*?"<>|\s]+/g, '_');
+  const coderStr = fileNameSafe(activeCoderId || 'coder');
 
-  // ── 1. JSON backup (no screenshots) ──────────────────────────────
   const records = papers.map(p => {
     const { _screenshot, ...rest } = loadData(p.id);
     return { coder_id: activeCoderId || '', paper_id: p.id, paper_title: p.title, ...rest };
   });
   const backup = { coder_id: activeCoderId || '', exported: new Date().toISOString(), papers, records };
-  const files = [{
-    name: `backup_${coderStr}_${dateStr}.json`,
-    blob: new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }),
-  }];
-
-  // ── 2. Screenshots ZIP (only if any screenshots exist) ───────────
-  const papersWithScreenshots = papers.filter(p => loadData(p.id)._screenshot);
-  if (papersWithScreenshots.length > 0) {
-    const zip = new JSZip();
-    papersWithScreenshots.forEach(p => {
-      const src = loadData(p.id)._screenshot;
-      const ext = (src.match(/data:image\/(\w+);base64,/) || [])[1] || 'png';
-      // Named by the paper's DOI without slashes (as the PDFs), so the
-      // reconcile tool links it to the paper by DOI: <doi>_<coder>_ITR_screenshot
-      const paperStr = (paperDoi(p.id).replace(/\//g, '') || p.id).replace(/[\\/:*?"<>|\s]+/g, '_');
-      zip.file(`${paperStr}_${coderStr}_ITR_screenshot.${ext}`, src.split(',')[1], { base64: true });
-    });
-    files.push({ name: `screenshots_${coderStr}_${dateStr}.zip`, blob: await zip.generateAsync({ type: 'blob' }) });
+  const json = JSON.stringify(backup, null, 2), jsonName = `backup_${coderStr}_${dateStr}.json`;
+  let batch = ask ? await currentBatchFiles() : null;
+  if (ask && !batch && !withoutBatchFiles && paperDois().length) {
+    batch = await askForBatchFiles();
+    if (batch === 'cancel') return;
+    if (!batch) withoutBatchFiles = true;
   }
+  const name = batch && batch.name ? batch.name + (batch.name.includes(coderStr) ? '' : '_' + coderStr) : coderStr;
 
-  files.forEach((f, i) => setTimeout(() => {
-    const url = URL.createObjectURL(f.blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = f.name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }, i * 300));
+  const folder = batch ? name : `backup_${name}`, files = [[jsonName, json]];
+  for (const p of papers) {
+    const src = loadData(p.id)._screenshot;
+    if (!src) continue;
+    const ext = (src.match(/data:image\/(\w+);base64,/) || [])[1] || 'png';
+    // Named by the paper's DOI without slashes (as the PDFs), so it is linked
+    // to the paper by DOI: <doi>_<coder>_ITR_screenshot
+    const paperStr = fileNameSafe(paperDoi(p.id).replace(/\//g, '') || p.id);
+    const bytes = Uint8Array.from(atob(src.split(',')[1]), c => c.charCodeAt(0));
+    files.push([`screenshots/${paperStr}_${coderStr}_ITR_screenshot.${ext}`, new Blob([bytes])]);
+  }
+  if (batch) files.push(...Object.entries(batch.files));
+  saveToDownloads(`backup_${name}_${dateStr}.zip`, await makeZip(files.map(([path, blob]) => [`${folder}/${path}`, blob])));
+}
+
+// ── ZIP files ──
+// Reading and making ZIPs, the same code in index.html and reconcile.html.
+// Batches can have 100 papers (hundreds of MB), so nothing is unpacked or
+// copied as a whole: files are read from the ZIP one by one, when they are
+// needed, and a new ZIP is joined by the browser from the separate files.
+
+// { files: { path: { name, dir, async('blob' | 'string') } }, file(path) }.
+// Throws when it is not a (complete) ZIP file.
+async function openZip(file) {
+  const bytes = async (from, to) => new DataView(await file.slice(from, to).arrayBuffer());
+  // The list of files is at the end, followed by a record that says where it starts
+  const tailStart = Math.max(0, file.size - 65557), tail = await bytes(tailStart, file.size);
+  let end = tail.byteLength - 22;
+  while (end >= 0 && tail.getUint32(end, true) !== 0x06054B50) end--;
+  if (end < 0) throw new Error('not a ZIP file');
+  const count = tail.getUint16(end + 10, true), listSize = tail.getUint32(end + 12, true), listStart = tail.getUint32(end + 16, true);
+  if (count === 0xFFFF || listStart === 0xFFFFFFFF) throw new Error('ZIP file is too large');
+  const list = await bytes(listStart, listStart + listSize), files = {};
+  let at = 0;
+  for (let i = 0; i < count; i++) {
+    if (list.getUint32(at, true) !== 0x02014B50) throw new Error('damaged ZIP file');
+    const flags = list.getUint16(at + 8, true), method = list.getUint16(at + 10, true), size = list.getUint32(at + 20, true);
+    const nameLength = list.getUint16(at + 28, true), offset = list.getUint32(at + 42, true);
+    const name = new TextDecoder().decode(new Uint8Array(list.buffer, at + 46, nameLength)).replace(/\\/g, '/');
+    at += 46 + nameLength + list.getUint16(at + 30, true) + list.getUint16(at + 32, true);
+    const blob = async () => {
+      if (flags & 1 || ![0, 8].includes(method)) throw new Error('unsupported ZIP file');
+      const head = await bytes(offset, offset + 30), start = offset + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+      const data = file.slice(start, start + size);
+      return method === 0 ? data : new Response(data.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    };
+    files[name] = { name, dir: name.endsWith('/'), async: async type => type === 'string' ? (await blob()).text() : blob() };
+  }
+  return { files, file: name => files[name] || null };
+}
+
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+  for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1;
+  return n;
+});
+function crc32(bytes) {
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+// A ZIP of [path, Blob or text] pairs, without compression: PDFs and
+// screenshots are already compressed
+async function makeZip(files) {
+  const d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  // A header: numbers as [bytes, value], little-endian
+  const header = fields => {
+    const view = new DataView(new ArrayBuffer(fields.reduce((n, [size]) => n + size, 0)));
+    let at = 0;
+    fields.forEach(([size, value]) => { size === 4 ? view.setUint32(at, value, true) : view.setUint16(at, value, true); at += size; });
+    return view.buffer;
+  };
+  const parts = [], list = [];
+  let offset = 0, listSize = 0;
+  for (const [path, content] of files) {
+    const name = new TextEncoder().encode(path), blob = new Blob([content]);
+    const crc = crc32(new Uint8Array(await blob.arrayBuffer()));
+    // Version 2.0, names in UTF-8 (0x0800), stored, time, date, checksum, sizes, name length, no extra field
+    const info = [[2, 20], [2, 0x0800], [2, 0], [2, time], [2, date], [4, crc], [4, blob.size], [4, blob.size], [2, name.length], [2, 0]];
+    parts.push(header([[4, 0x04034B50], ...info]), name, blob);
+    list.push(header([[4, 0x02014B50], [2, 20], ...info, [2, 0], [2, 0], [2, 0], [4, 0], [4, offset]]), name);
+    offset += 30 + name.length + blob.size;
+    listSize += 46 + name.length;
+  }
+  if (offset + listSize >= 0xFFFFFFFF) throw new Error('too large for a ZIP file');
+  const end = header([[4, 0x06054B50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, listSize], [4, offset], [2, 0]]);
+  return new Blob([...parts, ...list, end], { type: 'application/zip' });
+}
+
+function saveToDownloads(name, blob) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+async function downloadBackupClicked() {
+  const btn = document.getElementById('download-btn'), label = btn.textContent;
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = 'Preparing backup…';
+  try { await downloadBackup(true); }
+  catch (e) { alert('The backup could not be made. Please try again; your answers are still saved in this browser.'); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+
+// Asks for the batch's own files, e.g. when only a .json file was uploaded.
+// Returns them, null (go on without them) or 'cancel'.
+async function askForBatchFiles(forBackup = true) {
+  for (;;) {
+    const choice = await askChoice('Add the files of your batch?',
+      `<p>This browser does not have the PDFs and the Links and Keyword Report of your batch${forBackup ? ', so they are not in your backup yet' : ''}.</p>
+      <p>Please choose the ZIP file with your batch that you received, or your batch folder. You only need to do this once; your answers do not change.</p>`,
+      [{ label: 'Choose ZIP file', value: 'zip', cls: 'choice-keep' },
+       { label: 'Choose folder', value: 'folder', cls: 'choice-keep' },
+       { label: forBackup ? 'Download without' : 'Cancel', value: 'without', cls: forBackup ? 'choice-remove' : 'choice-neutral' }]);
+    if (choice === 'without') return null;
+    const files = await pickFiles(choice === 'folder');
+    if (!files.length) return 'cancel';
+    try {
+      const found = await findBatchFiles(await readUpload(files));
+      if (found) {
+        const kept = await keepBatchFiles(found);
+        await loadReport();
+        return kept;
+      }
+    } catch (e) {}
+    alert('The PDFs and report of your papers were not found there. Please choose the ZIP file or folder of the batch you are working on.');
+  }
+}
+function pickFiles(folder) {
+  return new Promise(resolve => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    if (folder) input.webkitdirectory = true; else input.accept = '.zip';
+    input.addEventListener('change', () => resolve([...input.files]));
+    input.addEventListener('cancel', () => resolve([]));
+    input.click();
+  });
 }
 
 // A dialog with one button per option; resolves with the chosen option's value.
@@ -1036,23 +1230,16 @@ function filledIn(data) {
 // The papers of a file that is being loaded (`papers`) for which this browser
 // has other answers than the file, or a screenshot that does not go with it
 // (e.g. coded in an earlier batch with the same papers): { paperId:
-// [screenshot keys] }. A screenshot saved by an older version under the paper
-// number counts only if it is about the same paper (same DOI), as in restoreShots.
-async function papersWithOtherAnswers(fileData) {
-  const shots = {};
-  try {
-    const keys = await shotDbRun('readonly', st => st.getAllKeys());
-    const values = await shotDbRun('readonly', st => st.getAll());
-    keys.forEach((k, i) => { shots[k] = values[i]; });
-  } catch (e) {}
+// [screenshot keys] }. `fileShots` are the screenshots uploaded with the file:
+// { paperId: image }.
+async function papersWithOtherAnswers(fileData, fileShots = {}) {
   const found = {};
-  papers.forEach(p => {
-    const key = storageKey(p.id), doi = paperDoi(p.id), inFile = fileData[p.id] || {};
-    const shotKeys = [key, p.id].filter((k, i, a) => a.indexOf(k) === i && shots[k] && shots[k].src &&
-      (k === key || (shots[k].doi && doiKey(shots[k].doi) === doi)));
+  for (const p of papers) {
+    const inFile = fileData[p.id] || {}, saved = await savedShot(p.id);
     const stored = filledIn(loadData(p.id));
-    if ((stored !== '[]' && stored !== filledIn(inFile)) || (shotKeys.length && !inFile.itr_value)) found[p.id] = shotKeys;
-  });
+    if ((stored !== '[]' && stored !== filledIn(inFile)) || (saved && !inFile.itr_value) ||
+        (saved && fileShots[p.id] && saved.src !== fileShots[p.id])) found[p.id] = saved ? [saved.key] : [];
+  }
   return found;
 }
 // Downloads the stored answers (and screenshots) of these papers as a backup,
@@ -1077,22 +1264,125 @@ function removeStoredAnswers(paperId, shotKeys) {
   delete store[paperId];
 }
 
-// Loads a batch file or a backup. The papers in the file get exactly what is
-// in the file: if this browser has other answers for them, the coder is asked
-// first whether to replace those. Until then nothing is changed.
-function restoreFromBackup(input) {
-  const file = input.files[0];
-  if (!file) return;
-  input.value = '';   // so the same file can be chosen again
-  const reader = new FileReader();
-  reader.onload = async e => {
-    const note = document.getElementById('login-note');
-    const clearStore = () => Object.keys(store).forEach(k => delete store[k]);
-    const papersBefore = papers;
+// Everything in the uploaded files: a ZIP, loose files or a chosen folder, as
+// [{ path, name, blob() }]. Folders inside a ZIP do not matter. Of the ZIPs
+// inside it, only screenshots_*.zip is opened (made by older versions).
+async function readUpload(files) {
+  const entries = [], junk = path => /(^|\/)(__MACOSX\/|\.)/.test(path), base = path => path.split('/').pop();
+  const addZip = async (file, onlyImages) => {
+    const zip = await openZip(file), inner = [];
+    for (const f of Object.values(zip.files)) {
+      if (f.dir || junk(f.name)) continue;
+      if (/^screenshots.*\.zip$/i.test(base(f.name))) inner.push(f);
+      else if (!onlyImages || IMAGE_RE.test(f.name)) entries.push({ path: f.name, name: base(f.name), blob: () => f.async('blob') });
+    }
+    // The newest first: the first screenshot of a paper is used
+    inner.sort((a, b) => b.name.localeCompare(a.name));
+    for (const f of inner) await addZip(await f.async('blob'), true).catch(() => {});
+  };
+  for (const file of files) {
+    const path = file.webkitRelativePath || file.name;
+    if (junk(path)) continue;
+    const isZip = /\.zip$/i.test(file.name);
+    if (isZip && !file.webkitRelativePath) await addZip(file);
+    else if (isZip) { if (/^screenshots/i.test(file.name)) await addZip(file, true).catch(() => {}); }
+    else entries.push({ path, name: file.name, blob: async () => file });
+  }
+  return entries;
+}
+const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+
+// The batch file or backup in an upload: the newest backup, otherwise the batch
+// file. Returns { name, dir, data } or null.
+async function findBackup(entries) {
+  const found = [];
+  for (const e of entries.filter(x => /\.json$/i.test(x.name))) {
     try {
-      const backup = JSON.parse(e.target.result);
-      if (!Array.isArray(backup.papers) || !Array.isArray(backup.records)) throw new Error('not a batch file or backup');
-      const fileData = {};
+      const data = JSON.parse(await (await e.blob()).text());
+      if (data && Array.isArray(data.papers) && Array.isArray(data.records)) found.push({ name: e.name, dir: e.path.split('/').slice(0, -1).pop() || '', data });
+    } catch (err) {}
+  }
+  const time = x => String(x.data.exported || '');
+  return found.sort((a, b) => isBatchFile(a.data) - isBatchFile(b.data) || time(b).localeCompare(time(a)))[0] || null;
+}
+
+// The batch's own files in an upload, if they are about the papers in `papers`:
+// { name, dois, files: { path: function that reads it } }, or null
+async function findBatchFiles(entries, name = '') {
+  const files = {}, pdfNames = new Set();
+  for (const e of entries) {
+    if (/\.pdf$/i.test(e.name)) { files['pdfs/' + e.name] = e.blob; pdfNames.add(e.name.toLowerCase()); }
+    else if (/^support_file\.html$/i.test(e.name)) files['support_file.html'] = e.blob;
+    else if (/^index\.html$/i.test(e.name)) {
+      if (/Reproducibility Protocol/.test(await (await e.blob()).text())) files['index.html'] = e.blob;
+    }
+  }
+  const dois = paperDois();
+  if (!dois.some(d => pdfNames.has(d.replace(/\//g, '') + '.pdf'))) return null;
+  const support = entries.find(e => /^support_file\.html$/i.test(e.name));
+  const dir = support ? support.path.split('/').slice(0, -1).pop() : '';
+  return { name: fileNameSafe(dir || name), dois, files };
+}
+
+// The ITR screenshots in an upload, for `papers`:
+// { shots: { paperId: image }, coders: [coder in the names], unmatched: n }.
+// They are named <DOI without slashes>_<coder>_ITR_screenshot.<ext>. Older
+// versions used the paper number instead of the DOI; `byNumber` also accepts
+// those, only safe when the backup with those numbers is uploaded with it.
+async function findScreenshots(entries, byNumber) {
+  const safe = x => fileNameSafe(x).toLowerCase();
+  const names = papers.flatMap(p => [
+    ...(paperDoi(p.id) ? [{ id: p.id, start: safe(paperDoi(p.id).replace(/\//g, '')) + '_' }] : []),
+    ...(byNumber || !paperDoi(p.id) ? [{ id: p.id, start: safe(p.id) + '_' }] : []),
+  ]).sort((x, y) => y.start.length - x.start.length);
+  const shots = {}, coders = new Set();
+  let unmatched = 0;
+  for (const e of entries) {
+    const m = e.name.match(/^(.+)_ITR_screenshot\.(png|jpe?g|gif|webp|bmp)$/i);
+    if (!m) continue;
+    const match = names.find(x => m[1].toLowerCase().startsWith(x.start));
+    if (!match) { unmatched++; continue; }
+    if (shots[match.id]) continue;
+    const type = m[2].toLowerCase() === 'jpg' ? 'jpeg' : m[2].toLowerCase();
+    const bytes = await (await e.blob()).arrayBuffer();
+    shots[match.id] = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result); r.onerror = rej;
+      r.readAsDataURL(new Blob([bytes], { type: `image/${type}` }));
+    });
+    coders.add(m[1].slice(match.start.length));
+  }
+  return { shots, coders: [...coders], unmatched };
+}
+// A screenshot belongs to a recorded ITR; without one the form has no place for it
+const hasItr = data => [data.q_itr_main_yes, data.q_itr_supp_yes].some(v => v === true || v === 'true');
+
+// Uploading on the login screen: the ZIP of a batch or a backup, or the batch
+// folder. Also the separate files of older versions: a batch file or backup
+// (.json) and the screenshots (.zip), at once or the screenshots afterwards.
+// The papers get exactly what is in the upload: if this browser has other
+// answers or screenshots for them, the coder is asked first whether to replace
+// those. Until then nothing is changed.
+async function restoreFromBackup(input) {
+  const files = [...input.files];
+  input.value = '';   // so the same file can be chosen again
+  if (!files.length) return;
+  const folder = !!files[0].webkitRelativePath;
+  const uploadName = folder ? files[0].webkitRelativePath.split('/')[0] : files.map(f => f.name).join(' and ');
+  const note = document.getElementById('login-note');
+  const clearStore = () => Object.keys(store).forEach(k => delete store[k]);
+  const papersBefore = papers;
+  const plural = (n, word) => `${n} ${word}${n !== 1 ? 's' : ''}`;
+  note.textContent = `Reading ${uploadName}…`;
+  try {
+    const entries = await readUpload(files);
+    // A .json file selected next to a ZIP is the one to use
+    const loose = files.filter(f => !folder && /\.json$/i.test(f.name)).map(f => ({ path: f.name, name: f.name, blob: async () => f }));
+    const source = await findBackup(loose.length ? loose : entries);
+    const backup = source && source.data;
+    if (!backup && !entries.some(e => /_ITR_screenshot\./i.test(e.name))) throw new Error('no batch file, backup or screenshots');
+    const fileData = {};
+    if (backup) {
       backup.records.forEach(r => {
         if (!r || !r.paper_id) return;
         const { coder_id, paper_id, paper_title, ...data } = r;
@@ -1102,29 +1392,57 @@ function restoreFromBackup(input) {
       // The memory is emptied: the paper numbers may belong to other papers.
       papers = backup.papers.map(p => ({ ...p, doi: p.doi || (fileData[p.id] || {}).meta_doi || '' }));
       clearStore();
-
-      const found = await papersWithOtherAnswers(fileData);
-      const other = Object.keys(found);
-      if (other.length) {
-        const n = papers.length, nShots = other.filter(id => found[id].length).length;
-        const choice = await askChoice('Replace the answers stored in this browser?',
-          `<p>This browser has other answers stored for ${other.length} of the ${n} paper${n !== 1 ? 's' : ''} in <b>${esc(file.name)}</b> (${other.map(esc).join(', ')}).</p>
-          <p><b>I understand, use file</b>: the stored answers for ${other.length !== 1 ? 'these papers' : 'this paper'} are deleted from this browser and replaced by what is in the file. Fields that are empty in the file will be empty. This cannot be undone.${nShots
-            ? ` ${nShots} stored screenshot${nShots !== 1 ? 's are' : ' is'} deleted too; the file does not contain screenshots.` : ''}</p>
-          <p><b>Cancel</b>: the file is not loaded and nothing changes.</p>
-          <p>Do you still need the stored answers? <button type="button" class="choice-link" id="choice-download">Download them first</button></p>`,
-          [{ label: 'I understand, use file', value: 'file', cls: 'choice-remove' },
-           { label: 'Cancel', value: 'cancel', cls: 'choice-keep' }],
-          { 'choice-download': () => downloadStoredAnswers(other) });
-        if (choice !== 'file') {
-          papers = papersBefore;
-          clearStore();
-          note.textContent = `${file.name} was not loaded; nothing has changed.`;
-          return;
-        }
-        other.forEach(id => removeStoredAnswers(id, found[id]));
+    } else {
+      if (!papers.length) loadPapers();
+      if (!papers.length) {
+        note.textContent = 'Please upload your batch or backup first; then you can add these screenshots.';
+        return;
       }
+      papers.forEach(p => { fileData[p.id] = loadData(p.id); });
+    }
 
+    const images = await findScreenshots(entries, !!backup);
+    const shots = {};
+    let noItr = 0;
+    Object.entries(images.shots).forEach(([id, src]) => { if (hasItr(fileData[id] || {})) shots[id] = src; else noItr++; });
+    const nShots = Object.keys(shots).length;
+    if (!backup && !nShots) {
+      note.textContent = `No screenshots in ${uploadName} belong to the papers that are loaded${noItr ? ' and have an ITR recorded' : ''}; nothing has changed.`;
+      return;
+    }
+    // The folder name of a batch is also in the name of its ZIP
+    const zipName = folder ? uploadName : (files.find(f => /\.zip$/i.test(f.name)) || { name: '' }).name
+      .replace(/\.zip$/i, '').replace(/\s*\(\d+\)$/, '').replace(/_\d{4}-\d{2}-\d{2}$/, '').replace(/^backup_/, '');
+    const newBatchFiles = backup ? await findBatchFiles(entries, zipName) : null;
+
+    const found = await papersWithOtherAnswers(fileData, shots);
+    // With only screenshots, the answers stay: just other screenshots are replaced
+    const other = Object.keys(found).filter(id => backup || shots[id]);
+    if (other.length) {
+      const n = papers.length, nStored = other.filter(id => found[id].length).length;
+      const choice = await askChoice(`Replace the ${backup ? 'answers' : 'screenshots'} stored in this browser?`,
+        backup ? `<p>This browser has other answers${nShots ? ' or screenshots' : ''} stored for ${other.length} of the ${plural(n, 'paper')} in <b>${esc(uploadName)}</b> (${other.map(esc).join(', ')}).</p>
+        <p><b>I understand, use file</b>: the stored answers for ${other.length !== 1 ? 'these papers' : 'this paper'} are deleted from this browser and replaced by what is in the file. Fields that are empty in the file will be empty. This cannot be undone.${nStored
+          ? ` ${plural(nStored, 'stored screenshot')} ${nStored !== 1 ? 'are' : 'is'} deleted too; ${nShots ? 'only the screenshots in the file are put back' : 'the file does not contain screenshots'}.` : ''}</p>
+        <p><b>Cancel</b>: the file is not loaded and nothing changes.</p>
+        <p>Do you still need the stored answers? <button type="button" class="choice-link" id="choice-download">Download them first</button></p>`
+        : `<p>This browser has another screenshot stored for ${other.length} of the papers in <b>${esc(uploadName)}</b> (${other.map(esc).join(', ')}).</p>
+        <p><b>I understand, use file</b>: ${other.length !== 1 ? 'these screenshots are' : 'this screenshot is'} replaced by the one in the file. Your answers stay as they are. This cannot be undone.</p>
+        <p><b>Cancel</b>: the file is not loaded and nothing changes.</p>
+        <p>Do you still need the stored screenshots? <button type="button" class="choice-link" id="choice-download">Download them first</button></p>`,
+        [{ label: 'I understand, use file', value: 'file', cls: 'choice-remove' },
+         { label: 'Cancel', value: 'cancel', cls: 'choice-keep' }],
+        { 'choice-download': () => downloadStoredAnswers(other) });
+      if (choice !== 'file') {
+        papers = papersBefore;
+        clearStore();
+        note.textContent = `${uploadName} was not loaded; nothing has changed.`;
+        return;
+      }
+      if (backup) other.forEach(id => removeStoredAnswers(id, found[id]));
+    }
+
+    if (backup) {
       savePapers();
       papers.forEach(p => {
         delete store[p.id];
@@ -1133,16 +1451,25 @@ function restoreFromBackup(input) {
       if (backup.coder_id) {
         document.getElementById('login-coder-id').value = backup.coder_id;
       }
-      const n = papers.length;
-      note.textContent =
-        `${isBatchFile(backup) ? 'Batch loaded' : 'Backup restored'} (${n} paper${n !== 1 ? 's' : ''}). Click Start to continue.`;
-    } catch(err) {
-      papers = papersBefore;
-      clearStore();
-      alert('Could not read this file. Make sure it is a batch file you received or a backup downloaded from this app.');
     }
-  };
-  reader.readAsText(file);
+    for (const [id, src] of Object.entries(shots)) await saveData(id, { _screenshot: src });
+    if (newBatchFiles) await keepBatchFiles(newBatchFiles);
+
+    // What was loaded, and what was not
+    const fromOther = images.coders.filter(c => c && c !== fileNameSafe(document.getElementById('login-coder-id').value.trim()));
+    note.textContent = [
+      backup ? `${isBatchFile(backup) ? 'Batch loaded' : 'Backup restored'} (${plural(papers.length, 'paper')}${nShots ? `, ${plural(nShots, 'screenshot')}` : ''}).`
+        : `${plural(nShots, 'screenshot')} added to your papers.`,
+      nShots && fromOther.length ? `Please check: the screenshots are from coder ${fromOther.join(', ')}.` : '',
+      images.unmatched ? `${plural(images.unmatched, 'screenshot')} skipped: not for these papers.` : '',
+      noItr ? `${plural(noItr, 'screenshot')} skipped: no ITR recorded for ${noItr !== 1 ? 'those papers' : 'that paper'}.` : '',
+      'Click Start to continue.'].filter(Boolean).join(' ');
+  } catch(err) {
+    papers = papersBefore;
+    clearStore();
+    note.textContent = `${uploadName} was not loaded; nothing has changed.`;
+    alert(`Could not find a batch or backup in ${uploadName}. Please choose the ZIP file with your batch that you received, or a backup downloaded from this app.`);
+  }
 }
 
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
@@ -1264,6 +1591,63 @@ let _refAnchor = '';
 let _refPaperId = '';
 let _refDoi = '';
 
+// Where the report is loaded from: the batch files in this browser (from the ZIP
+// or folder that was uploaded), so it does not matter where index.html is
+// opened from. Without those, the support_file.html next to index.html is tried.
+let _reportUrl = '', _reportFiles = null;   // '' until it is known
+async function loadReport() {
+  const batch = await currentBatchFiles(), file = batch && batch.files['support_file.html'];
+  document.getElementById('ref-missing').style.display = file ? 'none' : '';
+  if (!file) _reportUrl = 'support_file.html';
+  else if (_reportFiles !== batch) {
+    _reportUrl = URL.createObjectURL(new Blob([withPdfLinks(await file.text())], { type: 'text/html;charset=utf-8' }));
+    _reportFiles = batch;
+  }
+  updateRefPanel(activePaperId);
+}
+async function addReportFiles() {
+  await askForBatchFiles(false);
+}
+// The PDF for a link in the report, from the batch files in this browser
+function reportPdf(name) {
+  const path = batchFiles && Object.keys(batchFiles.files).find(p => p.toLowerCase() === 'pdfs/' + name);
+  return path ? batchFiles.files[path].slice(0, batchFiles.files[path].size, 'application/pdf') : null;
+}
+
+// ── PDF links in the report ──
+// The same code in index.html and reconcile.html. The report is a page of its
+// own, and when this page is opened as a local file (file://) the browser does
+// not let the report open files that belong to this page. So a script added to
+// the report asks for the PDFs its "Open PDF" links (pdfs/<name>.pdf) point to,
+// and makes the links open those itself. This also works in "Open in new tab".
+const REPORT_PDF_SCRIPT = `<script>
+// The report's own scripts use localStorage, which the browser blocks here
+try { localStorage; } catch (e) {
+  Object.defineProperty(window, 'localStorage', { value: { getItem: function () { return null; }, setItem: function () {}, removeItem: function () {} } });
+}
+addEventListener('load', function () {
+  var links = [].filter.call(document.querySelectorAll('a[href^="pdfs/"]'), function (a) {
+    a.dataset.pdf = decodeURIComponent(a.getAttribute('href').slice(5)).toLowerCase(); return true;
+  });
+  addEventListener('message', function (e) {
+    if (!e.data || e.data.type !== 'reportPdfs') return;
+    links.forEach(function (a) { var f = e.data.files[a.dataset.pdf]; if (f) a.href = URL.createObjectURL(f); });
+  });
+  var main = parent !== window ? parent : opener;
+  if (main && links.length) main.postMessage({ type: 'askReportPdfs', names: links.map(function (a) { return a.dataset.pdf; }) }, '*');
+});
+<\/script>`;
+function withPdfLinks(html) {
+  // First in the page, so before the report's own scripts
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, head => head + REPORT_PDF_SCRIPT) : REPORT_PDF_SCRIPT + html;
+}
+window.addEventListener('message', e => {
+  if (!e.data || e.data.type !== 'askReportPdfs' || !e.source) return;
+  const files = {};
+  e.data.names.forEach(name => { const pdf = reportPdf(name); if (pdf) files[name] = pdf; });
+  e.source.postMessage({ type: 'reportPdfs', files }, '*');
+});
+
 // The report shows the paper's section by DOI (#doi=... and the postMessage
 // in isolateRefSection; see R/ref_isolate.html). Reports made before that
 // only know paper numbers, so the number is sent along for them.
@@ -1279,8 +1663,9 @@ function updateRefPanel(paperId) {
   _refAnchor = anchor;
   _refPaperId = paperId || '';
   _refDoi = doi;
-  const newSrc = 'support_file.html' + (anchor ? '#' + anchor : '');
-  const isHashOnlyChange = iframe.src.split('#')[0].endsWith('support_file.html');
+  if (!_reportUrl) return;   // loadReport calls this again
+  const newSrc = _reportUrl + (anchor ? '#' + anchor : '');
+  const isHashOnlyChange = iframe.src.split('#')[0] === new URL(_reportUrl, location.href).href;
   iframe.src = newSrc;
   if (isHashOnlyChange) {
     // Changing only the #hash on an already-loaded iframe doesn't fire a fresh
@@ -1499,7 +1884,7 @@ function showSavedIndicator() {
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
 // Download backup button
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
-document.getElementById('download-btn').addEventListener('click', downloadBackup);
+document.getElementById('download-btn').addEventListener('click', downloadBackupClicked);
 
 // �?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?�?
 // Form builder helpers
