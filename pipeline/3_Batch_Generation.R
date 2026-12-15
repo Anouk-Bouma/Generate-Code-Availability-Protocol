@@ -3,11 +3,17 @@
 # DO NOT RUN THIS SCRIPT YOURSELF: it is run by GENERATE_BATCH.R in the project
 # folder (once per coder), which also holds all its settings.
 #
-# Step 3 of the pipeline. Assembles everything a coder needs for one batch of
-# papers into a single self-contained folder (and a matching .zip): only the
-# PDFs for that batch, the filtered links-and-keywords report, index.html and
-# the papers_batch.json to upload there. The Word instructions are not included
-# (they are sent to coders separately).
+# Step 3 of the pipeline. Makes the package for one coder: a folder, and a .zip
+# of it to send, with everything the coder needs:
+#   Phase1_Anouk/
+#     Setup_instructions.pdf, ...   the instruction files
+#     index.html                    the coder opens this
+#     Phase1_Anouk_P001_10.zip      the batch: the coder uploads it in index.html
+#                                   without unzipping it
+# The batch .zip holds only the PDFs for that batch, the filtered links-and-
+# keywords report, papers_batch.json and index.html (which the coder's backups
+# and the batches for third coders are made with). The instructions are not in
+# it, as everything in it also ends up in the coder's backups.
 #
 # Steps 1 and 2 (pipeline/1_pdf_to_XML.qmd, pipeline/2_link_and_keyword_
 # extraction.qmd) must have run before; this script only reads their merged
@@ -43,6 +49,7 @@ batch_ids <- cfg$batch_ids %||% sprintf("P%03d", 1:15)
 pdf_path    <- cfg$pdf_folder  %||% "Pilot3/files"                 # PDFs (incl. subfolders)
 data_file   <- cfg$data_file   %||% "auto_report_input_data.rds"   # step 2's merged output
 batches_dir <- cfg$batches_dir %||% "Batches"
+instruction_files <- cfg$instruction_files %||% character(0)   # put next to index.html
 
 # ── Internal wiring — shouldn't normally need to change ─────────────────────
 # All fixed names coming from, or feeding into, the rest of the pipeline.
@@ -64,10 +71,10 @@ if (nrow(batch) == 0) stop("None of the requested IDs were found in ", data_file
 
 message("Packaging ", nrow(batch), " of ", length(batch_ids), " requested papers for ", coder_id)
 
-# ── Create output folder ─────────────────────────────────────────────────────
+# ── Create output folders ────────────────────────────────────────────────────
 
-# Folder name: the batch name (if set), the coder, the first paper of each run
-# of consecutive paper numbers, and the number of papers, e.g.
+# Name of the batch: the batch name (if set), the coder, the first paper of
+# each run of consecutive paper numbers, and the number of papers, e.g.
 # "Phase1_Anouk_P001_P061_40" for P001-P020 and P061-P080 (a range like
 # P001-P080 would suggest all 80 papers)
 id_nums <- suppressWarnings(as.integer(sub("^[^0-9]*", "", batch$ID)))
@@ -78,8 +85,23 @@ if (anyNA(id_nums)) {
   run_starts <- batch$ID[ord][c(TRUE, diff(id_nums[ord]) != 1)]
 }
 folder_name <- paste(c(if (nzchar(batch_name)) batch_name, coder_id, run_starts, nrow(batch)), collapse = "_")
-out_dir <- file.path(batches_dir, folder_name)
-pdf_dir <- file.path(out_dir, "pdfs")
+
+# The package has one batch, so its name needs no papers, e.g. "Phase1_Anouk".
+# One that holds a batch with other papers is not overwritten: it may have been
+# sent, or be the wrong one to send now.
+package_name <- paste(c(if (nzchar(batch_name)) batch_name, coder_id), collapse = "_")
+package_dir  <- file.path(batches_dir, package_name)
+other_batch  <- setdiff(list.files(package_dir, pattern = "\\.zip$"), paste0(folder_name, ".zip"))
+if (length(other_batch) > 0)
+  stop(package_dir, " already has a batch with other papers (", paste(other_batch, collapse = ", "), "). ",
+       "Delete or move that folder and its .zip if they are outdated, or use another batch_name.")
+dir.create(package_dir, recursive = TRUE, showWarnings = FALSE)
+
+# The batch folder itself is put together in a temporary folder and only its
+# .zip goes into the package
+build_dir <- tempfile("batch_")
+out_dir   <- file.path(build_dir, folder_name)
+pdf_dir   <- file.path(out_dir, "pdfs")
 dir.create(pdf_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ── Copy only the needed PDFs, flattened by doi_no_slash ────────────────────
@@ -135,13 +157,15 @@ file.remove(rendered_path)
 
 write_batch_json(batch, file.path(out_dir, paste0("papers_batch_", coder_id, ".json")), coder_id = coder_id)
 
-# ── Copy index.html ──────────────────────────────────────────────────────────
+# ── Copy index.html and the instructions ─────────────────────────────────────
 
 file.copy(index_file, file.path(out_dir, "index.html"), overwrite = TRUE)
 
-# The Word instructions are sent separately. A copy left in this folder by an
-# earlier run is removed, so it doesn't end up in the .zip.
-unlink(file.path(out_dir, "Protocol_instructions.docx"))
+package_files <- c(instruction_files, index_file)
+copied <- file.copy(package_files, package_dir, overwrite = TRUE)
+if (!all(copied))
+  stop("Could not copy to ", package_dir, ": ", paste(package_files[!copied], collapse = ", "),
+       " (is the file there, and not open in another program?)")
 
 # ── Zip it up ─────────────────────────────────────────────────────────────────
 # Shells out to a zip executable rather than using the zip package's zip()/
@@ -159,35 +183,47 @@ find_zip_exe <- function() {
   NA_character_
 }
 
-zip_exe  <- find_zip_exe()
-zip_path <- file.path(batches_dir, paste0(folder_name, ".zip"))
-
-if (is.na(zip_exe)) {
-  warning("No zip executable found (checked PATH and the 'zip' package) — ",
-          "skipping .zip creation. The folder at ", out_dir, " is still complete.")
-  zip_path <- NA_character_
-} else {
+# Zips `files` (folders or files inside `dir`) into zip_file; TRUE if it worked
+make_zip <- function(zip_exe, dir, files, zip_file) {
+  zip_file <- file.path(normalizePath(dirname(zip_file)), basename(zip_file))
   # zip adds to an existing archive instead of replacing it, so start fresh
-  unlink(zip_path)
-  old_wd <- setwd(batches_dir)
-  # tryCatch/finally instead of on.exit(): this script is also source()d from
-  # GENERATE_BATCH.R, where a top-level on.exit() doesn't restore the folder
-  zip_status <- tryCatch(
-    system2(zip_exe, args = c("-r", "-q",
-      shQuote(paste0(folder_name, ".zip"), type = "cmd"),
-      shQuote(folder_name, type = "cmd"))),
+  unlink(zip_file)
+  old_wd <- setwd(dir)
+  # tryCatch/finally instead of on.exit(): also restores the folder when stopped
+  status <- tryCatch(
+    system2(zip_exe, args = c("-r", "-q", shQuote(zip_file, type = "cmd"), shQuote(files, type = "cmd"))),
     finally = setwd(old_wd))
-  if (zip_status != 0) {
-    warning("zip exited with status ", zip_status, " — check the folder at ", out_dir, " directly.")
-    zip_path <- NA_character_
-  }
+  if (status != 0) warning("zip exited with status ", status, " for ", zip_file)
+  status == 0 && file.exists(zip_file)
 }
+
+zip_exe    <- find_zip_exe()
+batch_zip  <- file.path(package_dir, paste0(folder_name, ".zip"))
+zip_path   <- file.path(batches_dir, paste0(package_name, ".zip"))   # the one to send
+
+unlink(file.path(package_dir, folder_name), recursive = TRUE)   # from a run without zip, see below
+if (!is.na(zip_exe) && make_zip(zip_exe, build_dir, folder_name, batch_zip)) {
+  package_files <- c(basename(package_files), basename(batch_zip))
+  if (!make_zip(zip_exe, batches_dir, file.path(package_name, package_files), zip_path)) zip_path <- NA_character_
+  # Only these files are zipped, so nothing left from before is sent along
+  extra <- setdiff(list.files(package_dir), package_files)
+  if (length(extra) > 0)
+    warning("Not in ", package_name, ".zip, as this script did not make them: ", paste(extra, collapse = ", "))
+} else {
+  # Without a zip program: the batch as a folder, which index.html also accepts
+  warning("No .zip files made for ", coder_id, " (no working zip program on PATH or in the 'zip' package). ",
+          "The batch is in ", package_dir, " as a folder: zip it manually, then zip ", package_dir, ".")
+  unlink(zip_path)
+  file.copy(out_dir, package_dir, recursive = TRUE)
+  zip_path <- NA_character_
+}
+unlink(build_dir, recursive = TRUE)
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 
-message("\nBatch ready for ", coder_id, ":")
-message("  Folder: ", out_dir)
-message("  Zip:    ", if (is.na(zip_path)) "(not created — see warning above)" else zip_path)
+message("\nPackage ready for ", coder_id, ":")
+message("  Send:   ", if (is.na(zip_path)) "(.zip not created — see warning)" else zip_path)
+message("  Folder: ", package_dir)
 message("  Papers: ", nrow(batch), " / ", length(batch_ids), " requested")
 if (length(missing_ids) > 0)  message("  Missing from data: ", paste(missing_ids, collapse = ", "))
 if (length(missing_pdfs) > 0) message("  Missing PDFs:      ", paste(missing_pdfs, collapse = ", "))

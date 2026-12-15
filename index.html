@@ -1266,14 +1266,16 @@ function removeStoredAnswers(paperId, shotKeys) {
 
 // Everything in the uploaded files: a ZIP, loose files or a chosen folder, as
 // [{ path, name, blob() }]. Folders inside a ZIP do not matter. Of the ZIPs
-// inside it, only screenshots_*.zip is opened (made by older versions).
+// inside it, only screenshots_*.zip is opened (made by older versions), and the
+// batch ZIP when the whole package from the project manager was uploaded.
 async function readUpload(files) {
-  const entries = [], junk = path => /(^|\/)(__MACOSX\/|\.)/.test(path), base = path => path.split('/').pop();
+  const entries = [], otherZips = [], junk = path => /(^|\/)(__MACOSX\/|\.)/.test(path), base = path => path.split('/').pop();
   const addZip = async (file, onlyImages) => {
     const zip = await openZip(file), inner = [];
     for (const f of Object.values(zip.files)) {
       if (f.dir || junk(f.name)) continue;
       if (/^screenshots.*\.zip$/i.test(base(f.name))) inner.push(f);
+      else if (/\.zip$/i.test(f.name)) otherZips.push(() => f.async('blob'));
       else if (!onlyImages || IMAGE_RE.test(f.name)) entries.push({ path: f.name, name: base(f.name), blob: () => f.async('blob') });
     }
     // The newest first: the first screenshot of a paper is used
@@ -1285,8 +1287,12 @@ async function readUpload(files) {
     if (junk(path)) continue;
     const isZip = /\.zip$/i.test(file.name);
     if (isZip && !file.webkitRelativePath) await addZip(file);
-    else if (isZip) { if (/^screenshots/i.test(file.name)) await addZip(file, true).catch(() => {}); }
+    else if (isZip) { if (/^screenshots/i.test(file.name)) await addZip(file, true).catch(() => {}); else otherZips.push(async () => file); }
     else entries.push({ path, name: file.name, blob: async () => file });
+  }
+  if (otherZips.length === 1 && !entries.some(e => /\.json$/i.test(e.name))) {
+    entries.length = 0;   // the rest of the package (instructions) is not part of the batch
+    await addZip(await otherZips[0]());
   }
   return entries;
 }
