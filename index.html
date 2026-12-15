@@ -629,7 +629,8 @@ code { font-family: var(--mono); font-size: 8.5pt; background: #ededea; padding:
 }
 #choice-card {
   background: #fff; border-radius: 10px; padding: 28px 32px;
-  width: 460px; box-shadow: 0 24px 64px rgba(0,0,0,0.35);
+  width: 460px; max-width: 94vw; max-height: 90vh; overflow-y: auto;
+  box-shadow: 0 24px 64px rgba(0,0,0,0.35);
   font-size: 10pt; line-height: 1.6; color: var(--ink);
 }
 #choice-card .choice-title { font-weight: 700; color: var(--accent); font-size: 11.5pt; margin-bottom: 10px; }
@@ -639,7 +640,9 @@ code { font-family: var(--mono); font-size: 8.5pt; background: #ededea; padding:
   flex: 1; padding: 10px; border-radius: 5px; cursor: pointer;
   font-family: var(--sans); font-size: 10pt; font-weight: 700;
 }
+#choice-card button:disabled { opacity: 0.5; cursor: default; }
 #choice-card .choice-remove { background: var(--warn-bg); color: var(--warn-dark); border: 1px solid #e8a07a; }
+#choice-card .choice-link { background: none; border: none; padding: 0; font: inherit; color: var(--accent-mid); text-decoration: underline; cursor: pointer; }
 #choice-card .choice-keep { background: var(--accent); color: #fff; border: 1px solid var(--accent); }
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -994,18 +997,24 @@ async function downloadBackup() {
   }, i * 300));
 }
 
-// A dialog with one button per option; resolves with the chosen option's value
-function askChoice(title, html, options) {
+// A dialog with one button per option; resolves with the chosen option's value.
+// `links` are buttons in the text that do something without closing it: { id: function }
+function askChoice(title, html, options, links = {}) {
   return new Promise(resolve => {
     const overlay = document.createElement('div');
     overlay.id = 'choice-overlay';
     overlay.innerHTML = `<div id="choice-card"><div class="choice-title">${title}</div>${html}
       <div class="choice-btns">${options.map((o, i) => `<button type="button" class="${o.cls || ''}" data-i="${i}">${o.label}</button>`).join('')}</div></div>`;
-    overlay.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    overlay.querySelectorAll('.choice-btns button').forEach(b => b.addEventListener('click', () => {
       overlay.remove();
       resolve(options[+b.dataset.i].value);
     }));
     document.body.appendChild(overlay);
+    Object.entries(links).forEach(([id, fn]) => document.getElementById(id).addEventListener('click', async () => {
+      const buttons = overlay.querySelectorAll('button');
+      buttons.forEach(b => { b.disabled = true; });   // no choice while it is busy
+      try { await fn(); } finally { buttons.forEach(b => { b.disabled = false; }); }
+    }));
   });
 }
 
@@ -1016,16 +1025,20 @@ function isBatchFile(file) {
   return Array.isArray(file.records) && file.records.every(r =>
     Object.keys(r || {}).every(k => RECORD_INFO_KEYS.includes(k) || k.startsWith('meta_')));
 }
-function hasAnswers(data) {
-  return Object.entries(data).some(([k, v]) =>
-    !k.startsWith('meta_') && (!k.startsWith('_') || k === '_complete') &&
-    v !== '' && v !== null && v !== undefined && v !== false);
+// What a coder filled in for a paper, in a form that can be compared: without
+// empty fields, the paper's details and internal fields
+function filledIn(data) {
+  return JSON.stringify(Object.entries(data || {})
+    .filter(([k, v]) => !RECORD_INFO_KEYS.includes(k) && !k.startsWith('_') && (!k.startsWith('meta_') || k === 'meta_date') &&
+      v !== '' && v !== null && v !== undefined && v !== false && v !== 'false')
+    .sort(([a], [b]) => a < b ? -1 : 1));
 }
-// The loaded papers with answers or a screenshot saved in this browser (e.g.
-// coded in an earlier batch with the same papers): { paperId: [screenshot
-// keys] }. A screenshot saved by an older version under the paper number
-// counts only if it is about the same paper (same DOI), as in restoreShots.
-async function papersWithStoredAnswers() {
+// The papers of a file that is being loaded (`papers`) for which this browser
+// has other answers than the file, or a screenshot that does not go with it
+// (e.g. coded in an earlier batch with the same papers): { paperId:
+// [screenshot keys] }. A screenshot saved by an older version under the paper
+// number counts only if it is about the same paper (same DOI), as in restoreShots.
+async function papersWithOtherAnswers(fileData) {
   const shots = {};
   try {
     const keys = await shotDbRun('readonly', st => st.getAllKeys());
@@ -1034,12 +1047,29 @@ async function papersWithStoredAnswers() {
   } catch (e) {}
   const found = {};
   papers.forEach(p => {
-    const key = storageKey(p.id), doi = paperDoi(p.id);
-    const shotKeys = [key, p.id].filter(k => shots[k] && shots[k].src &&
+    const key = storageKey(p.id), doi = paperDoi(p.id), inFile = fileData[p.id] || {};
+    const shotKeys = [key, p.id].filter((k, i, a) => a.indexOf(k) === i && shots[k] && shots[k].src &&
       (k === key || (shots[k].doi && doiKey(shots[k].doi) === doi)));
-    if (hasAnswers(loadData(p.id)) || shotKeys.length) found[p.id] = shotKeys;
+    const stored = filledIn(loadData(p.id));
+    if ((stored !== '[]' && stored !== filledIn(inFile)) || (shotKeys.length && !inFile.itr_value)) found[p.id] = shotKeys;
   });
   return found;
+}
+// Downloads the stored answers (and screenshots) of these papers as a backup,
+// before they are replaced
+async function downloadStoredAnswers(ids) {
+  const allPapers = papers, coder = activeCoderId;
+  papers = papers.filter(p => ids.includes(p.id));
+  let lastCoder = '';
+  try { lastCoder = localStorage.getItem('proto_coder_id') || ''; } catch (e) {}
+  activeCoderId = papers.map(p => loadData(p.id).meta_reproducer).find(Boolean) || lastCoder;
+  try {
+    await restoreShots();
+    await downloadBackup();
+  } finally {
+    papers = allPapers;
+    activeCoderId = coder;
+  }
 }
 function removeStoredAnswers(paperId, shotKeys) {
   try { localStorage.removeItem(storageKey(paperId)); } catch (e) {}
@@ -1047,61 +1077,69 @@ function removeStoredAnswers(paperId, shotKeys) {
   delete store[paperId];
 }
 
+// Loads a batch file or a backup. The papers in the file get exactly what is
+// in the file: if this browser has other answers for them, the coder is asked
+// first whether to replace those. Until then nothing is changed.
 function restoreFromBackup(input) {
   const file = input.files[0];
   if (!file) return;
   input.value = '';   // so the same file can be chosen again
   const reader = new FileReader();
   reader.onload = async e => {
+    const note = document.getElementById('login-note');
+    const clearStore = () => Object.keys(store).forEach(k => delete store[k]);
+    const papersBefore = papers;
     try {
       const backup = JSON.parse(e.target.result);
-      if (backup.papers) {
-        // Each paper's DOI (from its record), so its answers are stored by DOI
-        const doiOf = {};
-        (backup.records || []).forEach(r => { if (r && r.paper_id && r.meta_doi) doiOf[r.paper_id] = r.meta_doi; });
-        papers = backup.papers.map(p => ({ ...p, doi: p.doi || doiOf[p.id] || '' }));
-        savePapers();
-        // Another batch: its paper numbers may belong to other papers
-        Object.keys(store).forEach(k => delete store[k]);
-      }
-      // A new batch file with papers that already have answers in this browser
-      // (same DOI, e.g. from a pilot): the coder decides whether to start them
-      // empty. A backup always keeps the stored answers (see below).
-      if (backup.papers && isBatchFile(backup)) {
-        const found = await papersWithStoredAnswers();
-        const stored = Object.keys(found);
-        if (stored.length) {
-          const n = papers.length;
-          const choice = await askChoice('This browser already has answers for some of these papers',
-            `<p>${stored.length} of the ${n} paper${n !== 1 ? 's' : ''} in this batch (${stored.join(', ')}) already have answers stored in this browser, for example from an earlier batch or a pilot with the same papers.</p>
-            <p><b>Remove stored answers</b>: these papers start empty. The stored answers and screenshots are deleted from this browser; this cannot be undone.</p>
-            <p><b>Keep stored answers</b>: these papers open with the stored answers.</p>
-            <p>If you may still need the stored answers, choose <b>Keep stored answers</b>, click Start and use <b>Download backup</b> first. Then upload this batch file again.</p>`,
-            [{ label: 'Remove stored answers', value: 'remove', cls: 'choice-remove' },
-             { label: 'Keep stored answers', value: 'keep', cls: 'choice-keep' }]);
-          if (choice === 'remove') stored.forEach(id => removeStoredAnswers(id, found[id]));
+      if (!Array.isArray(backup.papers) || !Array.isArray(backup.records)) throw new Error('not a batch file or backup');
+      const fileData = {};
+      backup.records.forEach(r => {
+        if (!r || !r.paper_id) return;
+        const { coder_id, paper_id, paper_title, ...data } = r;
+        fileData[paper_id] = migrateOldKeys(data);
+      });
+      // Each paper's DOI (from its record), so its answers are stored by DOI.
+      // The memory is emptied: the paper numbers may belong to other papers.
+      papers = backup.papers.map(p => ({ ...p, doi: p.doi || (fileData[p.id] || {}).meta_doi || '' }));
+      clearStore();
+
+      const found = await papersWithOtherAnswers(fileData);
+      const other = Object.keys(found);
+      if (other.length) {
+        const n = papers.length, nShots = other.filter(id => found[id].length).length;
+        const choice = await askChoice('Replace the answers stored in this browser?',
+          `<p>This browser has other answers stored for ${other.length} of the ${n} paper${n !== 1 ? 's' : ''} in <b>${esc(file.name)}</b> (${other.map(esc).join(', ')}).</p>
+          <p><b>Use only the file</b>: the stored answers for ${other.length !== 1 ? 'these papers are' : 'this paper is'} deleted from this browser and replaced by what is in the file. Fields that are empty in the file will be empty. This cannot be undone.${nShots
+            ? ` ${nShots} stored screenshot${nShots !== 1 ? 's are' : ' is'} deleted too; the file does not contain screenshots.` : ''}</p>
+          <p><b>Cancel</b>: the file is not loaded and nothing changes.</p>
+          <p>Do you still need the stored answers? <button type="button" class="choice-link" id="choice-download">Download them first</button></p>`,
+          [{ label: 'Use only the file', value: 'file', cls: 'choice-remove' },
+           { label: 'Cancel', value: 'cancel', cls: 'choice-keep' }],
+          { 'choice-download': () => downloadStoredAnswers(other) });
+        if (choice !== 'file') {
+          papers = papersBefore;
+          clearStore();
+          note.textContent = `${file.name} was not loaded; nothing has changed.`;
+          return;
         }
+        other.forEach(id => removeStoredAnswers(id, found[id]));
       }
-      if (backup.records) {
-        backup.records.forEach(r => {
-          const { coder_id, paper_id, paper_title, ...data } = r;
-          // Answers already saved for this paper (same DOI, e.g. from an
-          // earlier batch) are kept; empty fields in the file do not erase them
-          const merged = { ...loadData(paper_id) };
-          Object.entries(migrateOldKeys(data)).forEach(([k, v]) => {
-            if ((v !== '' && v !== null && v !== undefined) || !(k in merged)) merged[k] = v;
-          });
-          saveData(paper_id, merged);
-        });
-      }
+
+      savePapers();
+      papers.forEach(p => {
+        delete store[p.id];
+        saveData(p.id, fileData[p.id] || {});
+      });
       if (backup.coder_id) {
         document.getElementById('login-coder-id').value = backup.coder_id;
       }
       const n = papers.length;
-      document.getElementById('login-note').textContent =
+      note.textContent =
         `${isBatchFile(backup) ? 'Batch loaded' : 'Backup restored'} (${n} paper${n !== 1 ? 's' : ''}). Click Start to continue.`;
     } catch(err) {
-      alert('Could not read this file. Make sure it is a backup downloaded from this app.');
+      papers = papersBefore;
+      clearStore();
+      alert('Could not read this file. Make sure it is a batch file you received or a backup downloaded from this app.');
     }
   };
   reader.readAsText(file);
