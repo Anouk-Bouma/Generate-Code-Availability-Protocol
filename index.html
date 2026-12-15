@@ -1109,11 +1109,11 @@ function restoreFromBackup(input) {
         const n = papers.length, nShots = other.filter(id => found[id].length).length;
         const choice = await askChoice('Replace the answers stored in this browser?',
           `<p>This browser has other answers stored for ${other.length} of the ${n} paper${n !== 1 ? 's' : ''} in <b>${esc(file.name)}</b> (${other.map(esc).join(', ')}).</p>
-          <p><b>Use only the file</b>: the stored answers for ${other.length !== 1 ? 'these papers are' : 'this paper is'} deleted from this browser and replaced by what is in the file. Fields that are empty in the file will be empty. This cannot be undone.${nShots
+          <p><b>I understand, use file</b>: the stored answers for ${other.length !== 1 ? 'these papers' : 'this paper'} are deleted from this browser and replaced by what is in the file. Fields that are empty in the file will be empty. This cannot be undone.${nShots
             ? ` ${nShots} stored screenshot${nShots !== 1 ? 's are' : ' is'} deleted too; the file does not contain screenshots.` : ''}</p>
           <p><b>Cancel</b>: the file is not loaded and nothing changes.</p>
           <p>Do you still need the stored answers? <button type="button" class="choice-link" id="choice-download">Download them first</button></p>`,
-          [{ label: 'Use only the file', value: 'file', cls: 'choice-remove' },
+          [{ label: 'I understand, use file', value: 'file', cls: 'choice-remove' },
            { label: 'Cancel', value: 'cancel', cls: 'choice-keep' }],
           { 'choice-download': () => downloadStoredAnswers(other) });
         if (choice !== 'file') {
