@@ -1488,7 +1488,7 @@ function renderOverview() {
       <h3>5 · Save and export</h3>
       <ul>
         <li><b>Save progress</b> downloads one file with all loaded coder answers and your decisions. Restore it here to continue on another computer or browser.</li>
-        <li><b>Export results</b> downloads a ZIP with the final dataset (one row per paper), the item-level comparison (every item, every coder, and how it was resolved), all coder answers, and a codebook.</li>
+        <li><b>Export results</b> downloads a ZIP with the final dataset (one row per paper), the item-level comparison (every item, every coder, and how it was resolved), all coder answers, a codebook, and the final answers as a file you can open in <code>index.html</code> (like a coder's backup).</li>
       </ul>
       <button class="btn" data-act="save-progress">⬇ Save progress</button>
       <label class="upload-label">📂 Restore progress (.json)<input type="file" accept=".json" data-upload="restore"></label>
@@ -1963,6 +1963,71 @@ function buildCoderAnswers() {
   return csv([head, ...rows]);
 }
 
+// The final answers as a backup file of index.html, as if one coder ("final")
+// had filled in the form: papers with full agreement or all discrepancies
+// resolved. It can be opened in index.html like a coder's backup. Only the
+// answers are reconciled, so the notes fields get the coders' notes (with
+// their coder ID in front), and the general notes also the resolution notes.
+function buildFinalAnswers(all) {
+  const done = all.filter(a => a.status === 'agreed' || a.status === 'resolved');
+  const today = new Date();
+  const metaDate = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${String(today.getFullYear()).slice(-2)}`;
+  // Notes of the coders, one line per coder (the same note only once)
+  const joinNotes = (a, get) => {
+    const lines = [], seen = new Set();
+    a.active.forEach(c => { const v = get(c.rec); if (v && !seen.has(v)) { seen.add(v); lines.push(`${c.id}: ${v}`); } });
+    return lines.join('\n');
+  };
+  // Location rows (Q3, Q7a): a coder's own rows when their sources and links
+  // are the final ones, otherwise rows made from the final sources and links
+  const rowsFor = (a, prefix, srcItem, linkItem) => {
+    const sources = a.final[srcItem] || [], links = a.final[linkItem] || [];
+    if (!sources.length && !links.length) return [];
+    const it = ITEM_BY_ID[linkItem];
+    const same = a.active.find(c => keyOf(ITEM_BY_ID[srcItem], getValue(ITEM_BY_ID[srcItem], c.rec)) === keyOf(ITEM_BY_ID[srcItem], sources)
+      && keyOf(it, getValue(it, c.rec)) === keyOf(it, links));
+    if (same) return locRows(same.rec, prefix);
+    const n = Math.max(sources.length, links.length);
+    return Array.from({ length: n }, (_, i) => ({
+      source: sources.length === n ? sources[i] : sources.length === 1 ? sources[0] : (sources[i] || ''),
+      link: links[i] || '', notes: '' }));
+  };
+  const used = new Set(), papers = [], records = [];
+  done.forEach(a => {
+    const m = a.meta;
+    let id = !a.nums.includes('/') && a.nums !== '—' ? a.nums : ((a.coders.find(c => c.paperId) || {}).paperId || `P${String(papers.length + 1).padStart(3, '0')}`);
+    while (used.has(id)) id += 'b';
+    used.add(id);
+    const title = m.paper_title || id;
+    const rec = { coder_id: 'final', paper_id: id, paper_title: title, meta_id: id, meta_year: m.meta_year || '', meta_authors: m.meta_authors || '',
+      meta_title: m.meta_title || '', meta_journal: m.meta_journal || '', meta_doi: m.meta_doi || '', meta_reproducer: 'final', meta_date: metaDate,
+      q1_yes: true };   // "I completed all steps in this section" (Section 1A)
+    ITEMS.forEach(item => {
+      const v = a.final[item.id];
+      if (v == null) return;
+      if (item.type === 'single') item.options.forEach(o => { rec[`${item.id}_${o.code}`] = o.code === v; });
+      else if (item.type === 'multi' && !item.extract) item.options.forEach(o => { rec[`${item.id}_${o.code}`] = v.includes(o.code); });
+      else if (item.type === 'text') rec[item.id] = v;
+    });
+    [['q4', 'q4_source', 'q4_link'], ['q8', 'q8_source', 'q8_link']].forEach(([prefix, si, li]) =>
+      rowsFor(a, prefix, si, li).forEach((r, i) => {
+        rec[`${prefix}_source_${i}`] = r.source || ''; rec[`${prefix}_link_${i}`] = r.link || ''; rec[`${prefix}_notes_${i}`] = r.notes || '';
+      }));
+    if ((a.final.q6 || []).includes('other')) rec.q6_other_text = joinNotes(a, r => isTrue(r.q6_other) && textVal(r, 'q6_other_text'));
+    ['q3_notes', 'q7_notes', 'q8_notes'].forEach(k => { const v = joinNotes(a, r => textVal(r, k)); if (v) rec[k] = v; });
+    const resolution = a.items.filter(r => r.status !== 'na').flatMap(r => [
+      r.s1 && r.s1.note ? `${r.item.tag} (coder 1, ${r.s1.by}): ${r.s1.note}` : '',
+      r.s2 && r.s2.note ? `${r.item.tag} (coder 2, ${r.s2.by}): ${r.s2.note}` : '',
+      r.note ? `${r.item.tag} (team): ${r.note}` : '']).filter(Boolean);
+    if (a.dec.paper_note) resolution.push(`Team: ${a.dec.paper_note}`);
+    rec.general_notes = [joinNotes(a, r => textVal(r, 'general_notes')), resolution.length ? 'Resolution notes:\n' + resolution.join('\n') : '']
+      .filter(Boolean).join('\n\n');
+    papers.push({ id, title, doi: m.meta_doi || '' });
+    records.push(rec);
+  });
+  return JSON.stringify({ coder_id: 'final', exported: today.toISOString(), papers, records }, null, 2);
+}
+
 function buildCodebook() {
   const rows = [['item', 'item_tag', 'question', 'type', 'code', 'label']];
   ITEMS.forEach(i => {
@@ -1982,6 +2047,7 @@ async function exportResults() {
     'item_level.csv': buildItemLevel(all),
     'coder_answers.csv': buildCoderAnswers(),
     'codebook.csv': buildCodebook(),
+    [`final_answers_${dateStr()}.json`]: buildFinalAnswers(all),
     'reconciliation_progress.json': progressJson(),
   };
   if (typeof JSZip === 'undefined') {
