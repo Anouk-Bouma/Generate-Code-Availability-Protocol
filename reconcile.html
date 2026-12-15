@@ -405,7 +405,7 @@ try { role = localStorage.getItem(ROLE_KEY); } catch (e) {}
 let appMode = role === 'coder1' || role === 'coder2' ? 'round' : 'team';
 const storeKey = () => appMode === 'round' ? 'recon_round_v1' : 'recon_state_v1';
 let state = { version: 2, resolver_id: '', coders: {}, decisions: {}, pairs: {} };
-const kit = {};            // from the coders' ZIPs, for third-coder batches: { 'index.html': { blob, from }, 'Protocol_instructions.docx': ... }
+const kit = {};            // from the coders' ZIPs, for third-coder batches: { 'index.html': { blob, from } }
 const CERTAINTY = {
   sure:    ['I am sure', 'resolves the item'],
   think:   ['I think I know', 'your answer and note go to'],
@@ -1175,11 +1175,10 @@ async function loadPackages(files) {
     }
     if (cids[0]) assetsOf(cids[0]).pdfs = Math.max(assetsOf(cids[0]).pdfs, nPdf);
 
-    // 5. index.html and the instructions, to make batches for third coders
+    // 5. index.html, to make batches for third coders
     for (const f of entries) {
       const n = baseName(f.name);
       if (/^index\.html$/i.test(n)) addKit('index.html', await f.async('blob'), file.name);
-      else if (/^protocol_instructions\.docx$/i.test(n)) addKit('Protocol_instructions.docx', await f.async('blob'), file.name);
     }
 
     ui.log.push([nReport ? 'ok' : 'warn', `${file.name} (${who}): ${nShots} screenshot${nShots !== 1 ? 's' : ''}${skippedNote(skipped)}; `
@@ -1505,11 +1504,11 @@ function thirdPanel(all) {
   const byCoder = {};
   third.forEach(a => { const c = (a.dec.third || {}).coder; if (c) (byCoder[c] = byCoder[c] || []).push(a); });
   const kitNote = kit['index.html']
-    ? `Batches get <code>index.html</code>${kit['Protocol_instructions.docx'] ? ' and <code>Protocol_instructions.docx</code>' : ''} from ${esc(kit['index.html'].from)}.`
+    ? `Batches get <code>index.html</code> from ${esc(kit['index.html'].from)}.`
     : '<b>No <code>index.html</code> was found in the coders\' ZIP files</b>; upload it to make batches.';
   return `<div class="panel">
     <h3>3 · Third coder</h3>
-    <p>A paper needs a third coder when a coder chose the paywall option in Q1, or "I am unsure" or "Unable to open file(s)" in Q4. These papers are left out of the resolution of discrepancies until the third coder's ZIP file is uploaded in step 1. Enter the third coder's ID for each paper, then download a batch for each third coder and send it to them: it is a batch folder like the ones <code>GENERATE_BATCH.R</code> makes (<code>index.html</code>, the instructions, the batch file, the Links and Keywords Report and the PDFs of their papers).</p>
+    <p>A paper needs a third coder when a coder chose the paywall option in Q1, or "I am unsure" or "Unable to open file(s)" in Q4. These papers are left out of the resolution of discrepancies until the third coder's ZIP file is uploaded in step 1. Enter the third coder's ID for each paper, then download a batch for each third coder and send it to them: it is a batch folder like the ones <code>GENERATE_BATCH.R</code> makes (<code>index.html</code>, the batch file, the Links and Keywords Report and the PDFs of their papers).</p>
     ${third.length ? `<table class="data"><thead><tr><th>Paper</th><th>Why a third coder</th><th>The coders' answers</th><th>Third coder</th></tr></thead><tbody>
     ${third.map(a => `<tr>
       <td><button class="btn link" style="padding:0;font-weight:700" data-act="paper" data-pid="${esc(a.pid)}">${esc(a.nums)}</button> ${esc(a.meta.paper_title || '')}</td>
@@ -1520,7 +1519,7 @@ function thirdPanel(all) {
         <label class="small muted" style="display:block;margin-top:4px;cursor:pointer"><input type="checkbox" data-field="no_third" data-pid="${esc(a.pid)}"> no third coder needed</label></td>
     </tr>`).join('')}</tbody></table>
     <div style="margin-top:10px">${Object.entries(byCoder).map(([c, list]) => `<button class="btn primary" data-act="third-batch" data-coder="${esc(c)}">⬇ Batch for ${esc(c)} (${list.length} paper${list.length !== 1 ? 's' : ''})</button>`).join('') || '<span class="small muted">Enter a third coder above to download their batch.</span>'}</div>
-    <p class="small muted" style="margin-top:4px">${kitNote} <label class="upload-label" style="padding:3px 9px;font-size:8pt;margin:2px 0">Use another index.html or instructions<input type="file" accept=".html,.docx" multiple data-upload="kit"></label></p>`
+    <p class="small muted" style="margin-top:4px">${kitNote} <label class="upload-label" style="padding:3px 9px;font-size:8pt;margin:2px 0">Use another index.html<input type="file" accept=".html" data-upload="kit"></label></p>`
     : '<p class="muted">No papers need a third coder.</p>'}
   </div>`;
 }
@@ -2177,17 +2176,16 @@ async function importHandoffs(files) {
 }
 
 // Team: a batch for a third coder, like the batch folders GENERATE_BATCH.R
-// makes: index.html, the instructions, the batch file (papers and their
+// makes (so without the Word instructions): index.html, the batch file (papers and their
 // metadata), the Links and Keywords Report of their papers and the PDFs
 async function downloadThirdBatch(coder) {
   if (typeof JSZip === 'undefined') { alert('The ZIP library could not be loaded (no internet connection?).'); return; }
-  if (!kit['index.html']) { alert('No index.html is loaded. Upload it under "Use another index.html or instructions" first.'); return; }
+  if (!kit['index.html']) { alert('No index.html is loaded. Upload it under "Use another index.html" first.'); return; }
   const list = analyseAll().filter(a => a.status === 'third' && (a.dec.third || {}).coder === coder);
   if (!list.length) return;
   const folder = `${safeName(coder)}_3rd-coder`;
   const zip = new JSZip(), dir = zip.folder(folder);
   dir.file('index.html', kit['index.html'].blob);
-  if (kit['Protocol_instructions.docx']) dir.file('Protocol_instructions.docx', kit['Protocol_instructions.docx'].blob);
   const now = new Date().toISOString(), used = new Set(), papers = [], records = [], noPdf = [];
   for (const a of list) {
     const m = a.meta;
@@ -2236,8 +2234,7 @@ function supportFileFor(pids) {
 }
 async function loadKitFiles(files) {
   for (const f of files) {
-    if (/\.docx$/i.test(f.name)) addKit('Protocol_instructions.docx', f, f.name);
-    else if (/\.html?$/i.test(f.name)) {
+    if (/\.html?$/i.test(f.name)) {
       if (!/Reproducibility Protocol/.test(await readText(f))) { alert(`${f.name} is not the protocol app (index.html).`); continue; }
       addKit('index.html', f, f.name);
     }
